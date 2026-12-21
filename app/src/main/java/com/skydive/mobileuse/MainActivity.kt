@@ -1,0 +1,312 @@
+package com.skydive.mobileuse
+
+import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.util.Log
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.skydive.mobileuse.overlay.OverlayController
+import com.skydive.mobileuse.service.MobileUseAccessibilityService
+import com.skydive.mobileuse.service.ScreenCaptureService
+import com.skydive.mobileuse.ui.DashboardScreen
+import com.skydive.mobileuse.ui.DashboardViewModel
+import com.skydive.mobileuse.ui.theme.SkydiveTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: DashboardViewModel by viewModels()
+
+    private val requestAudioPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        Log.d(TAG, "RECORD_AUDIO permission result: granted=$granted")
+        viewModel.onAudioPermissionResult(granted)
+        refreshSystemStatus()
+    }
+
+    private val requestNotificationsPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        Log.d(TAG, "POST_NOTIFICATIONS permission result: granted=$granted")
+        viewModel.onNotificationsPermissionResult(granted)
+        refreshSystemStatus()
+    }
+
+    private val requestScreenCapture = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            // Single-use consent Intent: forward immediately to ScreenCaptureService and never store it.
+            val startIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_START
+                putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
+            }
+            ContextCompat.startForegroundService(this, startIntent)
+            Log.d("MediaProj", "Forwarded single-use MediaProjection consent to ScreenCaptureService")
+        } else {
+            Log.d("MediaProj", "MediaProjection consent cancelled (resultCode=${result.resultCode})")
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (viewModel.uiState.value.flagSecureDemoEnabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        Log.d(TAG, "MainActivity created (SDK ${Build.VERSION.SDK_INT})")
+        refreshSystemStatus()
+        consumeOverlayIntent(intent)
+
+        setContent {
+            SkydiveTheme {
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            refreshSystemStatus()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                DashboardScreen(
+                    uiState = uiState,
+                    onOpenAccessibilitySettings = ::openAccessibilitySettings,
+                    onRequestAudioPermission = {
+                        requestAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    onRequestNotificationsPermission = ::requestNotificationsIfRequired,
+                    onOpenAppSettings = ::openAppDetailsSettings,
+                    onBaseUrlChanged = viewModel::onBaseUrlChanged,
+                    onModelIdChanged = viewModel::onModelIdChanged,
+                    onPingOllama = viewModel::pingLaptopOllama,
+                    onProviderModeSelected = viewModel::onProviderModeSelected,
+                    onCloudBaseUrlChanged = viewModel::onCloudBaseUrlChanged,
+                    onCloudModelIdChanged = viewModel::onCloudModelIdChanged,
+                    onApplyCloudPreset = viewModel::applyCloudPreset,
+                    onSaveCloudApiKey = viewModel::saveCloudApiKey,
+                    onClearCloudApiKey = viewModel::clearCloudApiKey,
+                    onTestCloudApi = viewModel::testCloudApiConnection,
+                    onPacingSelected = viewModel::onPacingSelected,
+                    onDumpPrunedTree = viewModel::triggerDumpPrunedTreeWithDelay,
+                    onSelfTapTargetClicked = viewModel::onSelfTapTargetClicked,
+                    onTestSelfTap = viewModel::triggerTestSelfTap,
+                    onResetStuckTouch = viewModel::triggerResetStuckTouch,
+                    onToggleOverlays = viewModel::toggleOverlays,
+                    onShowTestCircle = viewModel::showTestCircle,
+                    onShowTestArrow = viewModel::showTestArrow,
+                    onShowTestTapRipple = viewModel::showTestTapRipple,
+                    onShowTestCaption = viewModel::showTestCaption,
+                    onClearOverlayAnnotations = viewModel::clearOverlayAnnotations,
+                    onToggleOverlayMicMute = viewModel::toggleOverlayMicMuted,
+                    onSetOverlayVisualState = viewModel::setOverlayVisualState,
+                    onOpenTextCommandSheet = viewModel::openTextCommandSheet,
+                    onDismissTextCommandSheet = viewModel::dismissTextCommandSheet,
+                    onTextCommandDraftChanged = viewModel::onTextCommandDraftChanged,
+                    onSubmitTextCommand = viewModel::submitTextCommand,
+                    onStartScreenCapture = ::launchScreenCaptureConsent,
+                    onStopScreenCapture = ::stopScreenCaptureService,
+                    onFlagSecureDemoToggled = ::applyFlagSecureDemo,
+                    onBenchmarkThinkToggled = viewModel::onBenchmarkThinkToggled,
+                    onBenchmarkVisionToggled = viewModel::onBenchmarkVisionToggled,
+                    onBenchmarkSparseToggled = viewModel::onBenchmarkSparseToggled,
+                    onBenchmarkGoalChanged = viewModel::onBenchmarkGoalChanged,
+                    onRunBenchmark = viewModel::runLaptopBrainBenchmark,
+                    onCancelBenchmark = viewModel::cancelLaptopBrainBenchmark,
+                    onSpeakOrBargeIn = { startVoiceIfPermitted(useOrchestratorWhenIdle = false) },
+                    onOrchestratorSpeakOrSteer = { startVoiceIfPermitted(useOrchestratorWhenIdle = true) },
+                    onStopVoiceLoopback = { viewModel.stopVoiceLoopback("Interrupt button") },
+                    onTestSpokenReply = viewModel::speakSampleReplyForInterruptTest,
+                    onPreferOfflineSttToggled = viewModel::onPreferOfflineSttToggled,
+                    onTtsMutedToggled = viewModel::onTtsMutedToggled,
+                    onTestSafetyAllow = viewModel::testSafetyAllowSafe,
+                    onTestSafetyBlockPassword = viewModel::testSafetyBlockPassword,
+                    onTestSafetyBlockUpi = viewModel::testSafetyBlockUpi,
+                    onTestSafetyAmberModal = viewModel::testSafetyAmberModalPay,
+                    onTestPromptSanitizer = viewModel::testPromptSanitizer,
+                    onOrchestratorGoalChanged = viewModel::onOrchestratorGoalChanged,
+                    onOrchestratorThinkToggled = viewModel::onOrchestratorThinkToggled,
+                    onOrchestratorVisionToggled = viewModel::onOrchestratorVisionToggled,
+                    onOrchestratorSpeakToggled = viewModel::onOrchestratorSpeakToggled,
+                    onSilentActionNarrationToggled = viewModel::onSilentActionNarrationToggled,
+                    onContinuousVoiceModeToggled = ::toggleContinuousVoiceIfPermitted,
+                    onClearOrchestratorQueue = viewModel::clearOrchestratorQueue,
+                    onStartOrchestratorTask = viewModel::startOrchestratorTask,
+                    onStopOrchestratorTask = { viewModel.stopOrchestratorTask("Stop Task button") },
+                    onViewLatestTrace = viewModel::viewLatestTracePreview,
+                    onClearTraces = viewModel::clearAllTraces,
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeOverlayIntent(intent)
+    }
+
+    private fun consumeOverlayIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(OverlayController.EXTRA_OPEN_TEXT_COMMAND_SHEET, false) == true) {
+            intent.removeExtra(OverlayController.EXTRA_OPEN_TEXT_COMMAND_SHEET)
+            viewModel.openTextCommandSheet()
+            Log.d(TAG, "Opened placeholder Text-Command sheet from overlay pill")
+        }
+        if (intent?.getBooleanExtra(OverlayController.EXTRA_START_VOICE_COMMAND, false) == true) {
+            intent.removeExtra(OverlayController.EXTRA_START_VOICE_COMMAND)
+            Log.d(TAG, "Triggered voice command from overlay pill fallback intent")
+            startVoiceIfPermitted(useOrchestratorWhenIdle = true)
+        }
+    }
+
+    private fun refreshSystemStatus() {
+        val accessibilityEnabled = isAccessibilityServiceEnabled(this)
+        val audioGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val notificationsRuntimeRequired = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val notificationsGranted = if (notificationsRuntimeRequired) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
+        viewModel.updateSystemStatus(
+            accessibilityEnabled = accessibilityEnabled,
+            audioGranted = audioGranted,
+            notificationsGranted = notificationsGranted,
+            notificationsRuntimeRequired = notificationsRuntimeRequired,
+        )
+    }
+
+    private fun requestNotificationsIfRequired() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requestNotificationsPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun toggleContinuousVoiceIfPermitted(enabled: Boolean) {
+        if (!enabled) {
+            viewModel.setContinuousVoiceMode(false)
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            viewModel.setContinuousVoiceMode(true)
+        } else {
+            Log.d(TAG, "Requesting RECORD_AUDIO before enabling continuous voice mode")
+            requestAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun startVoiceIfPermitted(useOrchestratorWhenIdle: Boolean = false) {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            viewModel.startVoiceOrBargeIn(useOrchestratorWhenIdle = useOrchestratorWhenIdle)
+        } else {
+            Log.d(TAG, "Requesting RECORD_AUDIO before starting SpeechRecognizer")
+            requestAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun launchScreenCaptureConsent() {
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        requestScreenCapture.launch(manager.createScreenCaptureIntent())
+    }
+
+    private fun stopScreenCaptureService() {
+        val stopIntent = Intent(this, ScreenCaptureService::class.java).apply {
+            action = ScreenCaptureService.ACTION_STOP
+        }
+        startService(stopIntent)
+    }
+
+    private fun applyFlagSecureDemo(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        viewModel.onFlagSecureDemoToggled(enabled)
+    }
+
+    private fun openAccessibilitySettings() {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        startActivity(intent)
+    }
+
+    private fun openAppDetailsSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+        }
+        startActivity(intent)
+    }
+
+    private fun isAccessibilityServiceEnabled(context: Context): Boolean {
+        val expectedComponent = ComponentName(context, MobileUseAccessibilityService::class.java)
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        val enabledByManager = am
+            ?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            ?.any { info ->
+                val serviceInfo = info.resolveInfo?.serviceInfo ?: return@any false
+                serviceInfo.packageName == expectedComponent.packageName &&
+                    serviceInfo.name == expectedComponent.className
+            } == true
+        if (enabledByManager) return true
+
+        val enabledServices = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+
+        val expectedFlat = expectedComponent.flattenToString()
+        val expectedShort = expectedComponent.flattenToShortString()
+        return enabledServices.split(':').any { entry ->
+            entry.equals(expectedFlat, ignoreCase = true) ||
+                entry.equals(expectedShort, ignoreCase = true)
+        }
+    }
+
+    companion object {
+        private const val TAG = "MobileUse"
+    }
+}

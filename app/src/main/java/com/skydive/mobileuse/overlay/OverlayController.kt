@@ -1,0 +1,660 @@
+package com.skydive.mobileuse.overlay
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import com.skydive.mobileuse.MainActivity
+import com.skydive.mobileuse.accessibility.GestureExecutor
+import com.skydive.mobileuse.accessibility.GestureResult
+import com.skydive.mobileuse.core.model.SafetyDecision
+import com.skydive.mobileuse.safety.ConfirmationOutcome
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+/**
+ * Owns the dual trusted TYPE_ACCESSIBILITY_OVERLAY windows for [AccessibilityService]:
+ *  - Window 1: Full-screen transparent non-touchable, non-focusable [AnnotationCanvasView].
+ *  - Window 2: Compact draggable [ControlPillView] with FLAG_NOT_FOCUSABLE.
+ *
+ * All WindowManager and View mutations are marshaled safely onto the main thread.
+ */
+class OverlayController(
+    private val service: AccessibilityService,
+    private val gestureExecutorProvider: () -> GestureExecutor,
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val windowManager = service.getSystemService(WindowManager::class.java)
+    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var annotationCanvas: AnnotationCanvasView? = null
+    private var annotationParams: WindowManager.LayoutParams? = null
+    private var controlPill: ControlPillView? = null
+    private var pillParams: WindowManager.LayoutParams? = null
+    private var confirmationModal: ConfirmationModalView? = null
+    private var confirmationResolver: ((ConfirmationOutcome) -> Unit)? = null
+
+    private var dragOriginX = 0
+    private var dragOriginY = 0
+    private var savedPillOffset: PillOffset? = null
+
+    private val _state = MutableStateFlow(OverlaySnapshotState())
+    val state: StateFlow<OverlaySnapshotState> = _state.asStateFlow()
+
+    var onStopCallback: ((source: String) -> Unit)? = null
+    var onMicTapCallback: (() -> Unit)? = null
+    var onMicMuteCallback: ((muted: Boolean) -> Unit)? = null
+    var onConfirmationStateCallback: ((awaiting: Boolean) -> Unit)? = null
+
+    fun showOverlays(): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { showOverlaysInternal() }
+            return true
+        }
+        return showOverlaysInternal()
+    }
+
+    fun hideOverlays() {
+        runOnMain {
+            detachWindowsInternal()
+            _state.update {
+                it.copy(
+                    isAttached = false,
+                    activeAnnotationCount = 0,
+                    captionVisible = false,
+                    lastEvent = "Overlays detached",
+                )
+            }
+        }
+    }
+
+    fun destroy() {
+        controllerScope.cancel()
+        hideOverlays()
+    }
+
+    fun onConfigurationChanged() {
+        runOnMain {
+            val pill = controlPill ?: return@runOnMain
+            val params = pillParams ?: return@runOnMain
+            val clamped = clampPillToCurrentDisplay(pill, params.x, params.y)
+            params.x = clamped.x
+            params.y = clamped.y
+            savedPillOffset = clamped
+            try {
+                windowManager.updateViewLayout(pill, params)
+                Log.d(TAG, "Overlay pill re-clamped after config change to (${clamped.x}, ${clamped.y})")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to update pill layout on config change: ${e.message}")
+            }
+        }
+    }
+
+    fun showCircle(
+        normX: Float,
+        normY: Float,
+        radiusNorm: Float = 52f,
+        label: String? = null,
+        colorArgb: Int = AnnotationCanvasView.DEFAULT_ACCENT_COLOR,
+        durationMs: Long = AnnotationCanvasView.DEFAULT_CIRCLE_DURATION_MS,
+    ) {
+        runOnMain {
+            if (!ensureAttachedInternal()) return@runOnMain
+            annotationCanvas?.showCircle(normX, normY, radiusNorm, label, colorArgb, durationMs)
+            updateLastEvent("showCircle($normX, $normY)${label?.let { " \"$it\"" }.orEmpty()}")
+            Log.d(TAG, "Overlay showCircle norm=($normX,$normY) label=$label")
+        }
+    }
+
+    fun showArrow(
+        startNormX: Float,
+        startNormY: Float,
+        endNormX: Float,
+        endNormY: Float,
+        label: String? = null,
+        colorArgb: Int = AnnotationCanvasView.DEFAULT_ACCENT_COLOR,
+        durationMs: Long = 2400L,
+    ) {
+        runOnMain {
+            if (!ensureAttachedInternal()) return@runOnMain
+            annotationCanvas?.showArrow(startNormX, startNormY, endNormX, endNormY, label, colorArgb, durationMs)
+            updateLastEvent("showArrow($startNormX,$startNormY → $endNormX,$endNormY)")
+            Log.d(TAG, "Overlay showArrow ($startNormX,$startNormY)->($endNormX,$endNormY) label=$label")
+        }
+    }
+
+    fun showTapRipple(
+        normX: Float,
+        normY: Float,
+        colorArgb: Int = AnnotationCanvasView.DEFAULT_RIPPLE_COLOR,
+        durationMs: Long = AnnotationCanvasView.DEFAULT_RIPPLE_DURATION_MS,
+    ) {
+        runOnMain {
+            if (!ensureAttachedInternal()) return@runOnMain
+            annotationCanvas?.showTapRipple(normX, normY, colorArgb, durationMs)
+            updateLastEvent("showTapRipple($normX, $normY)")
+            Log.d(TAG, "Overlay showTapRipple norm=($normX,$normY)")
+        }
+    }
+
+    fun showCaptionBanner(
+        text: String,
+        position: CaptionPosition = CaptionPosition.BOTTOM,
+        durationMs: Long = 2600L,
+    ) {
+        runOnMain {
+            if (!ensureAttachedInternal()) return@runOnMain
+            annotationCanvas?.showCaptionBanner(text, position, durationMs)
+            updateLastEvent("Caption: \"$text\"")
+            Log.d(TAG, "Overlay showCaptionBanner pos=$position len=${text.length}")
+        }
+    }
+
+    fun showCaptionIfAttached(
+        text: String,
+        position: CaptionPosition = CaptionPosition.BOTTOM,
+        durationMs: Long = 2200L,
+    ) {
+        runOnMain {
+            if (annotationCanvas == null || controlPill == null) return@runOnMain
+            annotationCanvas?.showCaptionBanner(text, position, durationMs)
+            updateLastEvent("Caption: \"$text\"")
+        }
+    }
+
+    fun clearAnnotations() {
+        runOnMain {
+            annotationCanvas?.clearAnnotations()
+            _state.update {
+                it.copy(
+                    activeAnnotationCount = 0,
+                    captionVisible = false,
+                    lastEvent = "Cleared annotations",
+                )
+            }
+            Log.d(TAG, "Overlay clearAnnotations")
+        }
+    }
+
+    fun setVisualState(newState: OverlayVisualState) {
+        runOnMain {
+            _state.update {
+                it.copy(
+                    visualState = newState,
+                    lastEvent = "Pill state → ${newState.shortLabel}",
+                )
+            }
+            controlPill?.renderState(newState, _state.value.micMuted)
+            Log.d(TAG, "Overlay visualState=${newState.name}")
+        }
+    }
+
+    /**
+     * Displays the fail-closed 5-second Amber Confirmation Modal inside a trusted
+     * TYPE_ACCESSIBILITY_OVERLAY window. Any failure, timeout, STOP, or kill switch returns Denied.
+     */
+    suspend fun requestConfirmation(
+        decision: SafetyDecision.RequireConfirmation,
+        timeoutMs: Long = ConfirmationModalView.DEFAULT_TIMEOUT_MS,
+    ): ConfirmationOutcome = suspendCancellableCoroutine { cont ->
+        runOnMain {
+            dismissConfirmationModalInternal("Replaced by new confirmation")
+
+            val resolver: (ConfirmationOutcome) -> Unit = { outcome ->
+                removeConfirmationViewOnly()
+                confirmationResolver = null
+                onConfirmationStateCallback?.invoke(false)
+                if (cont.isActive) {
+                    cont.resume(outcome)
+                }
+            }
+            confirmationResolver = resolver
+
+            val modal = ConfirmationModalView(
+                context = service,
+                decision = decision,
+                timeoutMs = timeoutMs,
+                onDecision = { approved, reason ->
+                    val outcome = if (approved) {
+                        ConfirmationOutcome.Approved
+                    } else {
+                        ConfirmationOutcome.Denied(reason)
+                    }
+                    resolver(outcome)
+                },
+            )
+            val modalParams = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.CENTER
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+
+            try {
+                windowManager.addView(modal, modalParams)
+                confirmationModal = modal
+                onConfirmationStateCallback?.invoke(true)
+                updateLastEvent("Amber confirmation modal active (${timeoutMs / 1000L}s)")
+                Log.d("SafetyGate", "Displayed ConfirmationModalView (${timeoutMs}ms, risk=${decision.riskLevel})")
+            } catch (e: Exception) {
+                Log.w("SafetyGate", "Failed to attach ConfirmationModalView (fail-closed): ${e.message}")
+                confirmationModal = null
+                confirmationResolver = null
+                onConfirmationStateCallback?.invoke(false)
+                if (cont.isActive) {
+                    cont.resume(ConfirmationOutcome.Denied("Modal unavailable (fail-closed): ${e.message}"))
+                }
+            }
+        }
+
+        cont.invokeOnCancellation {
+            runOnMain {
+                dismissConfirmationModalInternal("Cancelled (fail-closed)")
+            }
+        }
+    }
+
+    fun dismissConfirmationModal(reason: String = "Dismissed (fail-closed)") {
+        runOnMain {
+            dismissConfirmationModalInternal(reason)
+        }
+    }
+
+    fun triggerEmergencyStopFromKillSwitch(source: String) {
+        runOnMain {
+            dismissConfirmationModalInternal("Emergency stop: $source")
+            handleStopClickInternal(source)
+        }
+    }
+
+    fun toggleMicMuted() {
+        runOnMain {
+            val nextMuted = !_state.value.micMuted
+            _state.update {
+                it.copy(
+                    micMuted = nextMuted,
+                    lastEvent = if (nextMuted) "Mic muted" else "Mic unmuted",
+                )
+            }
+            controlPill?.renderState(_state.value.visualState, nextMuted)
+            if (annotationCanvas != null && controlPill != null) {
+                annotationCanvas?.showCaptionBanner(
+                    text = if (nextMuted) "Mic muted" else "Mic unmuted",
+                    position = CaptionPosition.BOTTOM,
+                    durationMs = 1200L,
+                )
+            }
+            Log.d(TAG, "Overlay micMuted=$nextMuted")
+            onMicMuteCallback?.invoke(nextMuted)
+        }
+    }
+
+    fun launchMainForVoiceCommand() {
+        val intent = Intent(service, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_START_VOICE_COMMAND, true)
+        }
+        try {
+            service.startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to launch MainActivity for voice command: ${e.message}")
+        }
+    }
+
+    private fun ensureAttachedInternal(): Boolean {
+        if (annotationCanvas != null && controlPill != null) return true
+        return showOverlaysInternal()
+    }
+
+    private fun showOverlaysInternal(): Boolean {
+        if (annotationCanvas != null && controlPill != null) {
+            return true
+        }
+        detachWindowsInternal()
+
+        val canvas = AnnotationCanvasView(service) { activeCount, captionVisible ->
+            _state.update {
+                it.copy(
+                    activeAnnotationCount = activeCount,
+                    captionVisible = captionVisible,
+                )
+            }
+        }
+        val canvasParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSPARENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+
+        val pill = ControlPillView(
+            context = service,
+            onMicClick = ::handleMicClick,
+            onMicLongClick = ::toggleMicMuted,
+            onTextCommandClick = ::handleTextCommandClick,
+            onStopClick = ::handleStopClick,
+            onDragStart = {
+                val params = pillParams ?: return@ControlPillView
+                dragOriginX = params.x
+                dragOriginY = params.y
+            },
+            onDragMove = { dx, dy ->
+                val activePill = controlPill ?: return@ControlPillView
+                val params = pillParams ?: return@ControlPillView
+                val clamped = clampPillToCurrentDisplay(
+                    activePill,
+                    dragOriginX + dx.toInt(),
+                    dragOriginY + dy.toInt(),
+                )
+                if (params.x != clamped.x || params.y != clamped.y) {
+                    params.x = clamped.x
+                    params.y = clamped.y
+                    savedPillOffset = clamped
+                    try {
+                        windowManager.updateViewLayout(activePill, params)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "updateViewLayout during pill drag failed: ${e.message}")
+                    }
+                }
+            },
+        )
+        pill.renderState(_state.value.visualState, _state.value.micMuted)
+        pill.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+
+        val initialOffset = computeInitialPillOffset(pill)
+        val pParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = initialOffset.x
+            y = initialOffset.y
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+
+        return try {
+            windowManager.addView(canvas, canvasParams)
+            annotationCanvas = canvas
+            annotationParams = canvasParams
+
+            // Add ControlPillView second so it always renders above AnnotationCanvasView.
+            windowManager.addView(pill, pParams)
+            controlPill = pill
+            pillParams = pParams
+            savedPillOffset = initialOffset
+
+            _state.update {
+                it.copy(
+                    isAttached = true,
+                    lastEvent = "Overlays attached",
+                )
+            }
+            Log.d(
+                TAG,
+                "Dual TYPE_ACCESSIBILITY_OVERLAY attached (pill at ${initialOffset.x},${initialOffset.y})",
+            )
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to attach overlays: ${e.message}", e)
+            detachWindowsInternal()
+            _state.update {
+                it.copy(
+                    isAttached = false,
+                    lastEvent = "Attach failed: ${e.message}",
+                )
+            }
+            false
+        }
+    }
+
+    private fun handleMicClick() {
+        val wasMuted = _state.value.micMuted
+        val nextCount = _state.value.micTapCount + 1
+        _state.update {
+            it.copy(
+                micMuted = false,
+                micTapCount = nextCount,
+                lastEvent = if (wasMuted) {
+                    "Mic tap #$nextCount (auto-unmuted)"
+                } else {
+                    "Mic tap #$nextCount (speak/steer)"
+                },
+            )
+        }
+        if (wasMuted) {
+            controlPill?.renderState(_state.value.visualState, micMuted = false)
+            onMicMuteCallback?.invoke(false)
+        }
+        val callback = onMicTapCallback
+        if (callback != null) {
+            Log.d(TAG, "Overlay pill Mic single-tap (#$nextCount, wasMuted=$wasMuted) -> callback")
+            callback.invoke()
+        } else {
+            Log.w(TAG, "Overlay pill Mic single-tap (#$nextCount): callback unbound, launching MainActivity")
+            if (annotationCanvas != null && controlPill != null) {
+                annotationCanvas?.showCaptionBanner(
+                    text = "Open Skydive to arm voice",
+                    position = CaptionPosition.BOTTOM,
+                    durationMs = 1800L,
+                )
+            }
+            launchMainForVoiceCommand()
+        }
+    }
+
+    private fun handleTextCommandClick() {
+        _state.update {
+            it.copy(
+                textCommandCount = it.textCommandCount + 1,
+                lastEvent = "Text-Command sheet requested",
+            )
+        }
+        Log.d(TAG, "Overlay pill Text-Command clicked (count=${_state.value.textCommandCount})")
+        val intent = Intent(service, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_OPEN_TEXT_COMMAND_SHEET, true)
+        }
+        try {
+            service.startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to launch MainActivity for text command sheet: ${e.message}")
+        }
+    }
+
+    private fun handleStopClick() {
+        handleStopClickInternal("Control pill STOP")
+    }
+
+    private fun handleStopClickInternal(source: String) {
+        dismissConfirmationModalInternal(source)
+        annotationCanvas?.clearAnnotations()
+        val nextCount = _state.value.stopCount + 1
+        _state.update {
+            it.copy(
+                visualState = OverlayVisualState.STOPPED,
+                stopCount = nextCount,
+                activeAnnotationCount = 0,
+                captionVisible = false,
+                lastEvent = "STOP #$nextCount ($source) · cleared overlays · resetting touch",
+            )
+        }
+        controlPill?.renderState(OverlayVisualState.STOPPED, _state.value.micMuted)
+        Log.w("SafetyGate", "EMERGENCY STOP (#$nextCount) from $source: cleared annotations, set STOPPED, resetting touch")
+        onStopCallback?.invoke(source)
+
+        controllerScope.launch {
+            val result = gestureExecutorProvider().resetStuckTouch()
+            when (result) {
+                is GestureResult.Success -> {
+                    Log.d(TAG, "STOP resetStuckTouch succeeded via ${result.method}")
+                    updateLastEvent("STOP #$nextCount ($source) · reset OK")
+                }
+                is GestureResult.Failure -> {
+                    Log.w(TAG, "STOP resetStuckTouch failed: ${result.reason}")
+                    updateLastEvent("STOP #$nextCount ($source) · reset failed: ${result.reason}")
+                }
+            }
+        }
+    }
+
+    private fun dismissConfirmationModalInternal(reason: String) {
+        val resolver = confirmationResolver
+        val modal = confirmationModal
+        confirmationResolver = null
+        if (modal != null) {
+            modal.cancelAsDenied(reason)
+            removeConfirmationViewOnly()
+        } else {
+            onConfirmationStateCallback?.invoke(false)
+            resolver?.invoke(ConfirmationOutcome.Denied(reason))
+        }
+    }
+
+    private fun removeConfirmationViewOnly() {
+        confirmationModal?.let { modal ->
+            try {
+                windowManager.removeViewImmediate(modal)
+            } catch (e: Exception) {
+                Log.w(TAG, "removeViewImmediate(confirmationModal) ignored: ${e.message}")
+            }
+        }
+        confirmationModal = null
+    }
+
+    private fun computeInitialPillOffset(pill: View): PillOffset {
+        val (screenW, screenH, safeInsets) = readDisplayMetricsAndInsets()
+        val pillW = pill.measuredWidth.coerceAtLeast(1)
+        val pillH = pill.measuredHeight.coerceAtLeast(1)
+        val saved = savedPillOffset
+        if (saved != null) {
+            return OverlayGeometry.clampPillPosition(
+                x = saved.x,
+                y = saved.y,
+                pillWidthPx = pillW,
+                pillHeightPx = pillH,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH,
+                safeInsets = safeInsets,
+            )
+        }
+        val defaultX = screenW - pillW - safeInsets.right
+        val defaultY = safeInsets.top + dp(12)
+        return OverlayGeometry.clampPillPosition(
+            x = defaultX,
+            y = defaultY,
+            pillWidthPx = pillW,
+            pillHeightPx = pillH,
+            screenWidthPx = screenW,
+            screenHeightPx = screenH,
+            safeInsets = safeInsets,
+        )
+    }
+
+    private fun clampPillToCurrentDisplay(pill: View, targetX: Int, targetY: Int): PillOffset {
+        val (screenW, screenH, safeInsets) = readDisplayMetricsAndInsets()
+        val pillW = if (pill.width > 0) pill.width else pill.measuredWidth.coerceAtLeast(1)
+        val pillH = if (pill.height > 0) pill.height else pill.measuredHeight.coerceAtLeast(1)
+        return OverlayGeometry.clampPillPosition(
+            x = targetX,
+            y = targetY,
+            pillWidthPx = pillW,
+            pillHeightPx = pillH,
+            screenWidthPx = screenW,
+            screenHeightPx = screenH,
+            safeInsets = safeInsets,
+        )
+    }
+
+    private fun readDisplayMetricsAndInsets(): Triple<Int, Int, SafeInsetsPx> {
+        val metrics = windowManager.currentWindowMetrics
+        val bounds = metrics.bounds
+        val sysInsets = metrics.windowInsets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+        )
+        val marginH = dp(8)
+        val safeInsets = SafeInsetsPx(
+            left = sysInsets.left + marginH,
+            top = sysInsets.top + dp(8),
+            right = sysInsets.right + marginH,
+            bottom = sysInsets.bottom + dp(16),
+        )
+        return Triple(bounds.width(), bounds.height(), safeInsets)
+    }
+
+    private fun detachWindowsInternal() {
+        dismissConfirmationModalInternal("Overlays detached (fail-closed)")
+        controlPill?.let { pill ->
+            try {
+                windowManager.removeViewImmediate(pill)
+            } catch (e: Exception) {
+                Log.w(TAG, "removeViewImmediate(pill) ignored: ${e.message}")
+            }
+        }
+        controlPill = null
+        pillParams = null
+
+        annotationCanvas?.let { canvas ->
+            canvas.clearAnnotations()
+            try {
+                windowManager.removeViewImmediate(canvas)
+            } catch (e: Exception) {
+                Log.w(TAG, "removeViewImmediate(canvas) ignored: ${e.message}")
+            }
+        }
+        annotationCanvas = null
+        annotationParams = null
+    }
+
+    private fun updateLastEvent(message: String) {
+        _state.update { it.copy(lastEvent = message) }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * service.resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val TAG = "AccessibilityCore"
+        const val EXTRA_OPEN_TEXT_COMMAND_SHEET = "com.skydive.mobileuse.EXTRA_OPEN_TEXT_COMMAND_SHEET"
+        const val EXTRA_START_VOICE_COMMAND = "com.skydive.mobileuse.EXTRA_START_VOICE_COMMAND"
+    }
+}

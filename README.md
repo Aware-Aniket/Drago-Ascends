@@ -1,0 +1,108 @@
+# Skydive Mobile Use (`com.skydive.mobileuse`)
+
+A Kotlin + Jetpack Compose (Material 3) Android **"Mobile Use"** assistant built around a **Laptop-as-Server thin-client architecture** with an optional OpenAI-compatible Cloud API backend. Designed to run safely on Android 12–16 (API 31–36) with zero required cloud API keys, hardware-backed key storage, and deterministic safety gating on every action.
+
+> **No API keys are stored in this repository.** Local Laptop Ollama (`http://127.0.0.1:11434`, `qwen3.5:4b`) is the default backend, and optional Cloud API keys entered at runtime are encrypted on-device via Android Keystore (`AES/GCM/NoPadding`).
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    UI["Skydive Home (Compose UI)\nHero Voice Button · Local/API Chip · Diagnostics"] -->|"observes StateFlows"| Holder["AgentRuntimeHolder\n(App/Service-Scoped Singleton)"]
+    A11ySvc["MobileUseAccessibilityService\n(Vol-Down x2 Kill Switch · WindowMetrics)"] <--> Holder
+    Holder --> Voice["LocalVoiceEngine\n(Continuous SpeechRecognizer · Stop Words)"]
+    Holder --> Orch["MobileUseOrchestrator\n(FIFO Queue · Anti-Loop Breaker · 1-Turn Tutor)"]
+    Orch --> Perc["HybridPerception\n(Pruned UI Tree + 540px JPEG)"]
+    Orch --> Port{"BrainProviderMode"}
+    Port -->|"LOCAL_OLLAMA (default)"| Local["LaptopOllamaBrain\n(/api/chat · qwen3.5:4b)"]
+    Port -->|"CLOUD_API (optional)"| Cloud["CloudOpenAiBrain\n(/chat/completions · Keystore AES-GCM)"]
+    Orch --> Gate["SafetyGateEngine (Synchronous)\nHard Blocks · 5s Amber Modal · PromptSanitizer"]
+    Gate --> Exec["GestureExecutor & AppLaunchResolver\n(ACTION_CLICK · Gestures · open_app)"]
+    A11ySvc --> Overlays["Dual TYPE_ACCESSIBILITY_OVERLAY Windows\nAnnotationCanvasView + ControlPillView"]
+    Orch --> Trace["TraceLogger\n(Metadata-Only JSONL, Latest 20 Files)"]
+```
+
+---
+
+## Core Features
+
+- **Hybrid Brain Mode (Local Default + Optional Cloud API)**
+  - **Local Ollama (`LOCAL_OLLAMA`, default):** Talks to `http://127.0.0.1:11434/api/chat` over `adb reverse tcp:11434 tcp:11434` (or LAN IP) running `qwen3.5:4b` (switchable to `qwen3-vl:4b`) with zero API keys and `think: false` for fast steps.
+  - **Optional Cloud API (`CLOUD_API`):** OpenAI-compatible `POST {baseUrl}/chat/completions` client (`CloudOpenAiBrain`) supporting JSON responses and SSE `text/event-stream`, image gating on `FLAG_SECURE`, and editable presets (**Gemini** OpenAI-compat e.g. `gemini-2.5-flash` / `gemini-3.5-flash-lite`, **OpenRouter**, **OpenAI**, **Groq**).
+  - Both backends share the exact same 8-tool schema (`MobileUseToolSchema`), `PromptSanitizer`, `SafetyGateEngine`, and `TraceLogger`.
+- **Uninterrupted Continuous Hands-Free Voice Mode**
+  - On-device `SpeechRecognizer` auto-restarts with a ~300 ms backoff across commands and silence timeouts.
+  - **TTS defaults to OFF (`speakReplies = false`, `ttsMuted = true`)** so spoken output never pauses the mic with echo-guard cooldowns; feedback uses crisp auto-fading floating caption pills + subtle `VibratorManager` haptics (`TICK` / `CLICK` / `HEAVY_CLICK`). Toggle **`Voice replies: ON/OFF`** anytime from **Skydive Home**.
+  - **Mid-task FIFO Command Queueing:** Non-stop voice commands spoken while a task is running queue cleanly (`Queued (#N): …`) and auto-run after `Done` or `maxSteps`.
+  - **Instant Voice Stop Words:** Pure-Kotlin ICU-safe `VoiceCommandClassifier` checks both partial and final transcripts for stop phrases (`"stop"`, `"wait wait"`, `"hold on"`, `"cancel"`, `"abort"`, etc.) while ignoring false positives like `"search stop motion"`.
+- **Dual Trusted `TYPE_ACCESSIBILITY_OVERLAY` Windows**
+  - Window 1 (`AnnotationCanvasView`): Full-screen, non-touchable, non-focusable (`FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE | FLAG_LAYOUT_IN_SCREEN`) canvas rendering 3.5 s Tutor Mode circles, arrows, auto-fading pill captions, and high-contrast **pre-dispatch** touch ripples with dark halos.
+  - Window 2 (`ControlPillView`): Sleek compact draggable orb/pill (`FLAG_NOT_FOCUSABLE | FLAG_LAYOUT_IN_SCREEN` so keyboard & Back keep working) with pulsing state dot, 1-tap Mic (toggles Continuous Mode; long-press mutes), Text-Command sheet trigger, and context-emphasized red `STOP`.
+- **App/Service-Scoped Runtime (`AgentRuntimeHolder`)**
+  - Owns `MobileUseOrchestrator`, `LocalVoiceEngine`, brains, `ApiKeySecureStore`, and `TraceLogger`. Pressing `GlobalAction(BACK)`, Home, or minimizing Skydive keeps active tasks and Continuous Voice Mode alive over any app.
+- **`open_app(app_name)` & Deterministic Automation**
+  - Android 16 (`API 36`) `<queries>` visibility for `ACTION_MAIN` / `CATEGORY_LAUNCHER` resolves installed apps via aliases/exact/prefix/substring matching.
+  - Mandatory pre-execution `SafetyGateEngine` check blocks sensitive packages (`packageinstaller`, `permissioncontroller`, `miui.securitycenter`, banking/UPI apps, etc.) before launching.
+  - **Deterministic 1-turn Tutor Mode:** `annotate_circle` completes immediately with `preserveAnnotations = true` instead of re-circling.
+  - **Anti-Loop Circuit Breaker:** 64-bit FNV-1a screen fingerprint stops cleanly (`IDLE`) after 2 consecutive identical actions on an unchanged screen, and exact single-navigation goals (`"go back"`, `"go home"`, `"open notifications"`, `"quick settings"`, `"recents"`) finish in 1 turn.
+- **Security & Privacy**
+  - **Keystore Encryption:** Optional Cloud API keys are encrypted at rest with Android Keystore **AES-256-GCM** (`ApiKeySecureStore`) — zero fallback keys, masked UI input, never logged, and scrubbed from error strings and JSONL traces.
+  - **Prompt Injection Defense:** Screen text is wrapped in `<untrusted_screen_ui_data>` after stripping control/bidi chars and neutralizing tag breakouts (`PromptSanitizer`).
+  - **Password & `FLAG_SECURE` Protection:** Password fields redact as `[REDACTED_PASSWORD]`, password/UPI/installer/security apps are hard-blocked, `FLAG_SECURE` pauses capture/interaction, high-risk keywords (`pay`, `transfer`, `delete`, `uninstall`, `send`, `confirm`) require a fail-closed 5-second Amber Confirmation Modal, and **Volume Down ×2** (≤500 ms) triggers immediate emergency stop + 2-finger `resetStuckTouch()`.
+  - **Metadata-Only Traces:** Written to `context.filesDir/traces/` (auto-pruned to latest 20 `.jsonl` files) with no raw images, base64 payloads, raw audio, or secrets.
+
+---
+
+## Quick Start
+
+### Prerequisites
+- **JDK 21** (e.g., Temurin 21)
+- **Android SDK 36** (`minSdk = 31`, `compileSdk = 36`, `targetSdk = 36`)
+- **Physical Android device or emulator** with USB debugging enabled
+- **Ollama** installed locally with `qwen3.5:4b` (or `qwen3-vl:4b`) pulled for default zero-key mode
+
+### 1. Start Laptop Ollama & USB Reverse Tunnel
+```powershell
+ollama pull qwen3.5:4b
+# On Windows, adapt paths inside start-laptop-brain.ps1 or run directly:
+ollama serve
+adb reverse tcp:11434 tcp:11434
+```
+*(Remember to re-run `adb reverse tcp:11434 tcp:11434` whenever USB reconnects or ADB restarts.)*
+
+### 2. Build & Run Unit Tests
+```powershell
+.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
+```
+Output APK: `app/build/outputs/apk/debug/app-debug.apk`.
+
+### 3. Install to Android (Second Space / Secondary User Isolation)
+If testing on a device with a sandboxed secondary profile (e.g., Xiaomi/HyperOS Second Space, user ID `10`):
+```powershell
+# Confirm available user IDs
+adb shell pm list users
+adb shell am get-current-user
+
+# Install strictly to user 10 so personal profile (user 0) stays untouched
+adb install --no-streaming -r --user 10 app/build/outputs/apk/debug/app-debug.apk
+
+# Verify isolation
+adb shell pm list packages --user 0 com.skydive.mobileuse   # should be empty
+adb shell pm list packages --user 10 com.skydive.mobileuse  # package:com.skydive.mobileuse
+```
+*(Note: On HyperOS `OS3.0`, keep First Space active when running `adb install --no-streaming -r --user 10` so the install confirmation dialog appears, then switch back to Second Space to launch.)*
+
+### 4. First Launch on Device
+1. Open **Skydive** and expand **Developer Diagnostics** to enable **Skydive Mobile Use** in Accessibility Settings and grant **RECORD_AUDIO** (and **POST_NOTIFICATIONS** if using MediaProjection capture).
+2. *(Optional)* To use a Cloud API provider instead of Local Ollama, tap the **`Local`** chip on **Skydive Home** (or open **Developer Diagnostics → Brain Provider**), select a preset (`Gemini`, `OpenRouter`, `OpenAI`, `Groq`), edit Base URL / Model ID as needed, paste your key, tap **Save Key** (stored in Android Keystore), and tap **Test API**.
+3. Tap the **Hero Voice Button** on **Skydive Home** (or the floating pill Mic button over any app) to start hands-free voice control.
+
+---
+
+## Safety & Repository Notes
+
+- **Debug vs Release Cleartext:** Debug builds allow loopback/LAN cleartext (`app/src/debug/res/xml/network_security_config.xml`) for local Ollama development; release builds forbid cleartext traffic globally.
+- **No Secrets Committed:** Do not commit `local.properties`, `.env*`, keystores, APKs, `traces/`, or `*.jsonl` files — all are excluded in `.gitignore`.
+- **Android ICU Regex Safety:** All `Regex(...)` patterns in `app/src` avoid unescaped `{` / `}` braces for Android ICU compatibility.

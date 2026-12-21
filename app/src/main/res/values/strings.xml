@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Skydive Mobile Use</string>
+    <string name="accessibility_service_label">Skydive Mobile Use</string>
+    <string name="accessibility_service_description">Reads visible UI hierarchy with password redaction, enforces synchronous SafetyGate checks with a 5s confirmation modal, renders trusted TYPE_ACCESSIBILITY_OVERLAY controls, and listens for double-press Volume Down emergency stop (Phase 6).</string>
+</resources>

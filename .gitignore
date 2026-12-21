@@ -1,0 +1,23 @@
+.gradle/
+**/build/
+app/build/
+local.properties
+.idea/
+*.iml
+*.jks
+*.keystore
+.env
+.env.*
+google-services.json
+captures/
+traces/
+*.jsonl
+*.log
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# Keep Gradle wrapper tracked
+!gradle/wrapper/
+!gradle/wrapper/**
