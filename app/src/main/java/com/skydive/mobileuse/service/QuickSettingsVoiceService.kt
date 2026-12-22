@@ -82,8 +82,19 @@ class QuickSettingsVoiceService : Service() {
 
         try {
             val runtime = AgentRuntimeHolder.getInstance(this)
-            isRunning = true
             runtime.setContinuousVoiceMode(true)
+            val voiceState = runtime.voiceState.value
+            if (!voiceState.continuousMode) {
+                val reason = voiceState.lastError
+                    ?: voiceState.statusNotice
+                    ?: "Voice engine did not enter continuous mode."
+                Log.w(TAG, "Voice session did not start: $reason")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                requestTileRefresh()
+                stopSelf(startId)
+                return
+            }
+            isRunning = true
             observeRuntime(runtime)
             requestTileRefresh()
         } catch (e: Exception) {
@@ -146,8 +157,8 @@ class QuickSettingsVoiceService : Service() {
         )
         return androidx.core.app.NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile_voice)
-            .setContentTitle("Skydive is listening")
-            .setContentText("Tap Stop to end the voice session.")
+            .setContentTitle("Skydive voice session active")
+            .setContentText("Voice is starting or listening. Tap Stop to end the session.")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
             .setContentIntent(openAppIntent)

@@ -29,6 +29,7 @@ If microphone permission or Accessibility setup is missing when the tile is tapp
 ## Behavior
 
 - Tap while inactive to start continuous voice mode. A brief transparent handoff starts the microphone foreground service without showing the dashboard; Android posts an ongoing notification with a Stop action (notification-drawer visibility depends on notification permission).
+- The tile uses the voice engine currently selected in Skydive. The default Local Vosk engine may download its approximately 40 MB model the first time; the tile shows **Starting voice…** until the audio stream is ready. API Voice requires a saved Gemini API key and reports a setup message if that key is missing.
 - Tap again, use the notification's **Stop** action, or say a recognized stop phrase to end the voice session and any active agent task.
 - Tile state is refreshed from the runtime's voice state. If listening stops unexpectedly, the foreground service and tile are stopped as well.
 - The tile does not request MediaProjection consent or begin screen capture. Screen capture remains a separate, user-approved capability.
@@ -39,7 +40,10 @@ These are states and messages implemented in code; they are expected behavior, *
 
 - Ready: tile subtitle **“Tap to start listening”**.
 - Missing setup: tile subtitle **“Open Skydive to set up”** and a prompt to grant microphone permission and enable Skydive Accessibility.
-- Start succeeds: tile subtitle **“Listening · tap to stop”** and an ongoing notification titled **“Skydive is listening”** with a **Stop** action. The dashboard should not appear.
+- Starting: tile subtitle **“Starting voice…”** while the selected engine initializes (including the first Local Vosk model download).
+- Start succeeds: tile subtitle **“Listening · tap to stop”** and an ongoing notification titled **“Skydive voice session active”** with a **Stop** action. The dashboard should not appear.
+- API Voice selected without a saved Gemini key: the session does not remain active and Skydive displays **“API Voice needs a saved Gemini API key. Configure it in Skydive or switch to Local Vosk.”**
+- While a voice command is being processed or spoken: tile subtitle **“Voice active · tap to stop”**.
 - An agent task is active: tile subtitle **“Agent running · tap to stop”**.
 - Stop succeeds: continuous voice and any active agent task stop, the foreground notification is removed, and the tile returns to ready/inactive.
 - Start fails: Skydive displays **“Skydive could not start listening.”** Notification-drawer visibility can be restricted when Android notification permission is denied; the tile remains the direct stop control.
@@ -53,6 +57,8 @@ The microphone permission and accessibility service must be configured before ha
 ## Manual verification
 
 - On Android 12 and Android 14 or later, add the tile, grant the required permissions, tap it, and confirm listening starts without displaying the dashboard.
+- With Local Vosk selected and its model absent, verify the tile shows **Starting voice…** during download and changes to **Listening · tap to stop** once the stream opens.
+- With API Voice selected but no saved Gemini key, tap the tile and verify it shows the configuration message and does not leave an active tile or foreground notification.
 - Speak a simple, reversible command and confirm it follows the existing agent and safety flow.
 - Stop from the tile, the notification action, and a recognized voice stop phrase; verify the microphone and foreground notification stop.
 - Revoke microphone permission or disable Skydive Accessibility, then tap the tile and confirm it directs the user to setup instead of starting.

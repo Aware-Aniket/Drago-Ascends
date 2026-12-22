@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import com.skydive.mobileuse.MainActivity
 import com.skydive.mobileuse.R
+import com.skydive.mobileuse.audio.VoicePhase
 import com.skydive.mobileuse.runtime.AgentRuntimeHolder
 
 class QuickSettingsTileService : TileService() {
@@ -63,10 +64,15 @@ class QuickSettingsTileService : TileService() {
         val tile = qsTile ?: return
         val ready = hasRequiredSetup()
         val runtime = AgentRuntimeHolder.peek()
-        val listening = QuickSettingsVoiceService.isRunning ||
-            runtime?.voiceState?.value?.continuousMode == true
+        val voiceState = runtime?.voiceState?.value
+        val voiceActive = QuickSettingsVoiceService.isRunning || voiceState?.continuousMode == true
+        val listening = voiceActive &&
+            (voiceState?.phase == VoicePhase.LISTENING ||
+                voiceState?.voskAudioStreamOpen == true)
+        val processing = voiceActive &&
+            (voiceState?.phase == VoicePhase.THINKING || voiceState?.phase == VoicePhase.SPEAKING)
         val taskRunning = runtime?.orchestrator?.state?.value?.isRunning == true
-        val active = listening || taskRunning
+        val active = voiceActive || taskRunning
         tile.state = when {
             active -> Tile.STATE_ACTIVE
             else -> Tile.STATE_INACTIVE
@@ -74,6 +80,8 @@ class QuickSettingsTileService : TileService() {
         tile.label = getString(R.string.quick_settings_tile_label)
         tile.subtitle = when {
             listening -> "Listening · tap to stop"
+            processing -> "Voice active · tap to stop"
+            voiceActive -> "Starting voice…"
             taskRunning -> "Agent running · tap to stop"
             ready -> "Tap to start listening"
             else -> "Open Skydive to set up"

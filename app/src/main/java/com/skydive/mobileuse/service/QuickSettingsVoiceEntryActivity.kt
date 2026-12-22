@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.skydive.mobileuse.audio.ContinuousEngineMode
 import com.skydive.mobileuse.audio.VoicePhase
 import com.skydive.mobileuse.runtime.AgentRuntimeHolder
 import kotlinx.coroutines.flow.first
@@ -45,13 +46,33 @@ class QuickSettingsVoiceEntryActivity : ComponentActivity() {
                 AgentRuntimeHolder.getInstance(this@QuickSettingsVoiceEntryActivity)
                     .voiceState
                     .first { state ->
-                        state.continuousMode &&
-                            (state.phase == VoicePhase.LISTENING || state.phase == VoicePhase.ERROR)
+                        state.continuousMode ||
+                            state.phase == VoicePhase.ERROR ||
+                            (state.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API &&
+                                !state.cloudSttHasApiKey)
                     }
             }
-            if (voiceState == null || voiceState.phase == VoicePhase.ERROR) {
-                Toast.makeText(this@QuickSettingsVoiceEntryActivity, "Skydive could not start listening.", Toast.LENGTH_LONG)
-                    .show()
+            if (voiceState == null) {
+                Toast.makeText(
+                    this@QuickSettingsVoiceEntryActivity,
+                    "Skydive could not start listening.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            } else if (voiceState.phase == VoicePhase.ERROR) {
+                Toast.makeText(
+                    this@QuickSettingsVoiceEntryActivity,
+                    "Skydive could not start listening.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            } else if (!voiceState.continuousMode &&
+                voiceState.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API &&
+                !voiceState.cloudSttHasApiKey
+            ) {
+                Toast.makeText(
+                    this@QuickSettingsVoiceEntryActivity,
+                    "API Voice needs a saved Gemini API key. Configure it in Skydive or switch to Local Vosk.",
+                    Toast.LENGTH_LONG,
+                ).show()
             }
             finish()
         }
