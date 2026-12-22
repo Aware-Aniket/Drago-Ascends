@@ -99,6 +99,15 @@ class SafetyGateEngineTest {
                     isPassword = true,
                     isFocused = true,
                 ),
+                UiNodeSnapshot(
+                    id = 1,
+                    text = "Back to top",
+                    boundsLeft = 200,
+                    boundsTop = 100,
+                    boundsRight = 800,
+                    boundsBottom = 200,
+                    isClickable = true,
+                ),
             ),
         )
         val ctx = SafetyContext(observation = pwdObs)
@@ -118,9 +127,85 @@ class SafetyGateEngineTest {
         assertTrue(tapInside is SafetyDecision.Block)
         assertEquals(SafetyGateEngine.RULE_PASSWORD_FIELD, (tapInside as SafetyDecision.Block).ruleId)
 
-        // TapXY far outside password bounds passes.
+        // TapXY on a safe labeled node outside password bounds passes.
         val tapOutside = SafetyGateEngine.evaluate(AgentAction.TapXY(500f, 150f, normalized = true), ctx)
         assertTrue(tapOutside is SafetyDecision.Allow)
+
+        // TapXY hitting empty space (no accessibility node) fails closed with confirmation.
+        val tapEmpty = SafetyGateEngine.evaluate(AgentAction.TapXY(500f, 850f, normalized = true), ctx)
+        assertTrue(tapEmpty is SafetyDecision.RequireConfirmation)
+        val confirmEmpty = tapEmpty as SafetyDecision.RequireConfirmation
+        assertEquals(RiskLevel.MEDIUM, confirmEmpty.riskLevel)
+        assertTrue(confirmEmpty.reason.contains(SafetyGateEngine.RULE_UNVERIFIED_TAP_TARGET))
+    }
+
+    @Test
+    fun requiresConfirmationForUnverifiedTapXYTargets() {
+        // 1. Null observation -> unverified coordinate tap requires confirmation.
+        val nullObsRes = SafetyGateEngine.evaluate(
+            AgentAction.TapXY(500f, 500f, normalized = true),
+            SafetyContext(observation = null),
+        )
+        assertTrue(nullObsRes is SafetyDecision.RequireConfirmation)
+        assertEquals(RiskLevel.MEDIUM, (nullObsRes as SafetyDecision.RequireConfirmation).riskLevel)
+        assertTrue(nullObsRes.reason.contains(SafetyGateEngine.RULE_UNVERIFIED_TAP_TARGET))
+
+        val screen = obs(
+            pkg = "com.example.shop",
+            nodes = listOf(
+                UiNodeSnapshot(
+                    id = 1,
+                    text = "   ",
+                    contentDescription = "",
+                    viewIdResourceName = " ",
+                    boundsLeft = 100,
+                    boundsTop = 100,
+                    boundsRight = 400,
+                    boundsBottom = 200,
+                    isClickable = true,
+                ),
+                UiNodeSnapshot(
+                    id = 2,
+                    text = "Wi-Fi",
+                    boundsLeft = 100,
+                    boundsTop = 300,
+                    boundsRight = 900,
+                    boundsBottom = 400,
+                    isClickable = true,
+                ),
+                UiNodeSnapshot(
+                    id = 3,
+                    text = "Pay ₹500",
+                    boundsLeft = 200,
+                    boundsTop = 700,
+                    boundsRight = 800,
+                    boundsBottom = 800,
+                    isClickable = true,
+                ),
+            ),
+        )
+        val ctx = SafetyContext(observation = screen)
+
+        // 2. Coordinates matching no node -> RequireConfirmation (RULE_UNVERIFIED_TAP_TARGET).
+        val noNodeRes = SafetyGateEngine.evaluate(AgentAction.TapXY(500f, 550f, normalized = true), ctx)
+        assertTrue(noNodeRes is SafetyDecision.RequireConfirmation)
+        assertEquals(RiskLevel.MEDIUM, (noNodeRes as SafetyDecision.RequireConfirmation).riskLevel)
+        assertTrue(noNodeRes.reason.contains(SafetyGateEngine.RULE_UNVERIFIED_TAP_TARGET))
+
+        // 3. Coordinates hitting an unlabeled node -> RequireConfirmation (RULE_UNVERIFIED_TAP_TARGET).
+        val unlabeledRes = SafetyGateEngine.evaluate(AgentAction.TapXY(250f, 150f, normalized = true), ctx)
+        assertTrue(unlabeledRes is SafetyDecision.RequireConfirmation)
+        assertEquals(RiskLevel.MEDIUM, (unlabeledRes as SafetyDecision.RequireConfirmation).riskLevel)
+        assertTrue(unlabeledRes.reason.contains(SafetyGateEngine.RULE_UNVERIFIED_TAP_TARGET))
+
+        // 4. Coordinates hitting a safely labeled node ("Wi-Fi") -> Allow.
+        val wifiRes = SafetyGateEngine.evaluate(AgentAction.TapXY(500f, 350f, normalized = true), ctx)
+        assertTrue(wifiRes is SafetyDecision.Allow)
+
+        // 5. Coordinates hitting "Pay ₹500" -> still RequireConfirmation (RiskLevel.HIGH).
+        val payRes = SafetyGateEngine.evaluate(AgentAction.TapXY(500f, 750f, normalized = true), ctx)
+        assertTrue(payRes is SafetyDecision.RequireConfirmation)
+        assertEquals(RiskLevel.HIGH, (payRes as SafetyDecision.RequireConfirmation).riskLevel)
     }
 
     @Test

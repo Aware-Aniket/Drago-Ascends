@@ -27,6 +27,7 @@ object SafetyGateEngine {
     const val RULE_BLOCKED_PACKAGE = "RULE_BLOCKED_PACKAGE"
     const val RULE_PASSWORD_FIELD = "RULE_PASSWORD_FIELD"
     const val RULE_HIGH_RISK_ACTION = "RULE_HIGH_RISK_ACTION"
+    const val RULE_UNVERIFIED_TAP_TARGET = "RULE_UNVERIFIED_TAP_TARGET"
     const val RULE_CROSS_APP_EXFIL = "RULE_CROSS_APP_EXFIL"
 
     private const val REDACTED_PASSWORD = "[REDACTED_PASSWORD]"
@@ -288,9 +289,18 @@ object SafetyGateEngine {
             is AgentAction.TapXY -> {
                 val (normX, normY) = toNormalizedPoint(action, obs)
                 val hitNodes = nodes.filter { it.containsPoint(normX, normY) }
-                hitNodes.flatMap { node ->
+                val labelText = hitNodes.flatMap { node ->
                     listOfNotNull(node.text, node.contentDescription, node.viewIdResourceName?.substringAfterLast('/'))
                 }.joinToString(" ")
+                if (obs == null || hitNodes.isEmpty() || labelText.isBlank()) {
+                    val pkgLabel = obs?.packageName ?: "active app"
+                    return SafetyDecision.RequireConfirmation(
+                        reason = "Unverified coordinate tap target (no labeled accessibility node at x,y) ($RULE_UNVERIFIED_TAP_TARGET).",
+                        summary = "${summarizeAction(action)} in $pkgLabel",
+                        riskLevel = RiskLevel.MEDIUM,
+                    )
+                }
+                labelText
             }
             is AgentAction.TypeText -> {
                 val target = action.nodeId?.let { id -> nodes.firstOrNull { it.id == id } }
