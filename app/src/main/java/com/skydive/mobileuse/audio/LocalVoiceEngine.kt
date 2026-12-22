@@ -15,24 +15,65 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
- * Keyless local voice engine built strictly on Android SpeechRecognizer (offline-first with
- * single retry fallback to standard recognizer) and Android TextToSpeech configured with
- * USAGE_VOICE_COMMUNICATION / CONTENT_TYPE_SPEECH and instant barge-in / STOP interruption.
+ * Keyless-first local voice engine supporting 3 [ContinuousEngineMode]s:
+ * 1. [ContinuousEngineMode.VOSK_STREAMING] (default): one continuously open 16 kHz AudioRecord
+ *    stream (`VOICE_RECOGNITION`) + offline Vosk STT with zero mic restarts or chimes.
+ * 2. [ContinuousEngineMode.CLOUD_STT_API]: same single continuously open AudioRecord + RMS VAD +
+ *    sequential FIFO Gemini `generateContent` WAV transcription on Dispatchers.IO (reusing the
+ *    existing Keystore API key via `x-goog-api-key`), plus optional offline Vosk stop-word guard.
+ * 3. [ContinuousEngineMode.ANDROID_STT] (fallback): Android SpeechRecognizer restart loop.
+ * Plus Android TextToSpeech (default muted) with frame-gating when enabled.
  */
 class LocalVoiceEngine(
     context: Context,
+    private val apiKeyProvider: () -> String? = { null },
     private val onPartialTranscript: (String) -> Boolean = { false },
     private val onFatalListeningError: (String) -> Unit = {},
     private val onFinalTranscript: (String) -> Unit,
 ) {
+    private data class QueuedUtterance(
+        val generation: Long,
+        val pcmBytes: ByteArray,
+    )
+
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val voskModelManager = VoskModelManager(appContext)
+    private val geminiTranscriber = GeminiAudioTranscriber()
+    private val transcriptionGeneration = AtomicLong(0L)
+    private val transcriptionChannel = Channel<QueuedUtterance>(
+        capacity = MAX_PENDING_TRANSCRIPTIONS,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private val voskEngine = StreamingVoskVoiceEngine(
+        context = appContext,
+        onPartialTranscript = ::handleVoskPartial,
+        onFinalTranscript = ::handleVoskFinal,
+        onStreamStateChanged = ::handleVoskStreamState,
+        onTtsGateChanged = ::handleVoskTtsGate,
+        onFatalError = ::handleVoskFatalError,
+        onUtteranceCaptured = ::handleCloudUtteranceCaptured,
+        onVadSpeakingChanged = ::handleVadSpeakingChanged,
+        onVadLevelUpdated = ::handleVadLevelUpdated,
+        onStopGuardStateChanged = ::handleStopGuardStateChanged,
+    )
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
@@ -47,9 +88,58 @@ class LocalVoiceEngine(
     val state: StateFlow<VoiceState> = _state.asStateFlow()
 
     init {
+        refreshCloudSttApiKeyStatus()
+        engineScope.launch(Dispatchers.IO) {
+            runTranscriptionQueueLoop()
+        }
+        engineScope.launch {
+            voskModelManager.state.collect { modelState ->
+                _state.update {
+                    it.copy(
+                        voskModelStatus = modelState.status,
+                        voskDownloadProgress = modelState.progressPercent,
+                        voskModelError = modelState.errorMessage,
+                    )
+                }
+                if (modelState.status == VoskModelStatus.READY &&
+                    !destroyed &&
+                    _state.value.continuousMode &&
+                    _state.value.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING &&
+                    !voskEngine.isRunning
+                ) {
+                    Log.d(TAG, "Vosk model ready while continuous mode active -> opening AudioRecord stream")
+                    voskEngine.start(voskModelManager.getModelDir())
+                }
+            }
+        }
         runOnMain {
             refreshCapabilities()
             initTextToSpeech()
+        }
+    }
+
+    fun setCloudSttModelId(modelId: String) {
+        val clean = modelId.trim().ifEmpty { VoiceState.DEFAULT_CLOUD_STT_MODEL_ID }
+        _state.update { it.copy(cloudSttModelId = clean) }
+    }
+
+    fun setVadSensitivity(sensitivity: VadSensitivity) {
+        _state.update { it.copy(vadSensitivity = sensitivity) }
+        voskEngine.setVadThreshold(sensitivity.rmsThreshold)
+    }
+
+    fun refreshCloudSttApiKeyStatus() {
+        val hasKey = !apiKeyProvider().isNullOrBlank()
+        _state.update { current ->
+            current.copy(
+                cloudSttHasApiKey = hasKey,
+                cloudSttStatusNotice = when {
+                    hasKey && current.cloudSttStatusNotice == GeminiAudioTranscriber.MISSING_KEY_MESSAGE -> null
+                    !hasKey && current.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API ->
+                        GeminiAudioTranscriber.MISSING_KEY_MESSAGE
+                    else -> current.cloudSttStatusNotice
+                },
+            )
         }
     }
 
@@ -62,27 +152,131 @@ class LocalVoiceEngine(
         }
     }
 
+    fun setContinuousEngineMode(mode: ContinuousEngineMode) {
+        runOnMain {
+            if (destroyed) return@runOnMain
+            if (_state.value.continuousEngineMode == mode) return@runOnMain
+            val wasContinuous = _state.value.continuousMode
+            cancelContinuousRestart()
+            cancelPendingTranscriptions()
+            voskEngine.stop("Switched continuous engine to ${mode.label}")
+            destroyRecognizerInternal()
+            val hasKey = !apiKeyProvider().isNullOrBlank()
+            _state.update {
+                it.copy(
+                    continuousEngineMode = mode,
+                    cloudSttHasApiKey = hasKey,
+                    cloudSttStatusNotice = if (mode == ContinuousEngineMode.CLOUD_STT_API && !hasKey) {
+                        GeminiAudioTranscriber.MISSING_KEY_MESSAGE
+                    } else {
+                        null
+                    },
+                    suppressedForTts = false,
+                    voskFramesGatedForTts = false,
+                    cloudSttVadSpeaking = false,
+                    cloudSttStopGuardActive = false,
+                    partialTranscript = "",
+                    lastError = null,
+                    statusNotice = "Voice engine: ${mode.label}",
+                )
+            }
+            if (wasContinuous) {
+                when (mode) {
+                    ContinuousEngineMode.VOSK_STREAMING -> startVoskContinuousOrDownload()
+                    ContinuousEngineMode.CLOUD_STT_API -> startCloudSttContinuous()
+                    ContinuousEngineMode.ANDROID_STT -> startListeningInternal(forceStandard = !_state.value.preferOffline)
+                }
+            }
+            Log.d(TAG, "LocalVoiceEngine continuousEngineMode=${mode.name}")
+        }
+    }
+
+    fun downloadOrVerifyVoskModel() {
+        if (destroyed) return
+        val current = voskModelManager.refreshStatus()
+        if (current.status == VoskModelStatus.READY) {
+            _state.update { it.copy(statusNotice = "Offline Vosk model ready.") }
+            if (_state.value.continuousMode &&
+                _state.value.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING &&
+                !voskEngine.isRunning
+            ) {
+                voskEngine.start(voskModelManager.getModelDir())
+            }
+            return
+        }
+        if (current.status == VoskModelStatus.DOWNLOADING || current.status == VoskModelStatus.UNPACKING) {
+            return
+        }
+        engineScope.launch {
+            voskModelManager.ensureModelReady()
+        }
+    }
+
     fun setContinuousMode(enabled: Boolean) {
         runOnMain {
             if (destroyed) return@runOnMain
             cancelContinuousRestart()
-            _state.update {
-                it.copy(
-                    continuousMode = enabled,
-                    statusNotice = if (enabled) "Continuous voice mode ON" else "Continuous voice mode OFF",
-                )
-            }
             if (!enabled) {
+                cancelPendingTranscriptions()
+                voskEngine.stop("Continuous voice mode OFF")
                 destroyRecognizerInternal()
                 _state.update { current ->
                     current.copy(
+                        continuousMode = false,
                         phase = if (current.phase == VoicePhase.LISTENING) VoicePhase.IDLE else current.phase,
                         partialTranscript = "",
                         suppressedForTts = false,
+                        voskFramesGatedForTts = false,
+                        cloudSttVadSpeaking = false,
+                        cloudSttStopGuardActive = false,
+                        statusNotice = "Continuous voice mode OFF",
                     )
                 }
+                Log.d(TAG, "LocalVoiceEngine continuousMode=false")
+                return@runOnMain
             }
-            Log.d(TAG, "LocalVoiceEngine continuousMode=$enabled")
+
+            val mode = _state.value.continuousEngineMode
+            if (mode == ContinuousEngineMode.CLOUD_STT_API) {
+                val hasKey = !apiKeyProvider().isNullOrBlank()
+                if (!hasKey) {
+                    _state.update {
+                        it.copy(
+                            continuousMode = false,
+                            cloudSttHasApiKey = false,
+                            cloudSttStatusNotice = GeminiAudioTranscriber.MISSING_KEY_MESSAGE,
+                            lastError = GeminiAudioTranscriber.MISSING_KEY_MESSAGE,
+                            statusNotice = GeminiAudioTranscriber.MISSING_KEY_MESSAGE,
+                        )
+                    }
+                    Log.w(TAG, "CLOUD_STT_API blocked: missing API key")
+                    return@runOnMain
+                }
+            }
+
+            _state.update {
+                it.copy(
+                    continuousMode = true,
+                    lastError = null,
+                    statusNotice = when (mode) {
+                        ContinuousEngineMode.VOSK_STREAMING -> "Starting live Vosk stream…"
+                        ContinuousEngineMode.CLOUD_STT_API -> "Starting live API voice stream…"
+                        ContinuousEngineMode.ANDROID_STT -> "Continuous voice mode ON"
+                    },
+                )
+            }
+            when (mode) {
+                ContinuousEngineMode.VOSK_STREAMING -> {
+                    destroyRecognizerInternal()
+                    startVoskContinuousOrDownload()
+                }
+                ContinuousEngineMode.CLOUD_STT_API -> {
+                    destroyRecognizerInternal()
+                    startCloudSttContinuous()
+                }
+                ContinuousEngineMode.ANDROID_STT -> Unit
+            }
+            Log.d(TAG, "LocalVoiceEngine continuousMode=true (engine=${mode.name})")
         }
     }
 
@@ -112,6 +306,14 @@ class LocalVoiceEngine(
             hasRetriedStandardStt = false
             // Always silence any active TTS immediately before opening the mic (instant barge-in).
             interruptSpeakingInternal(reason = "Start listening barge-in", targetPhaseAfterStop = VoicePhase.IDLE)
+            if (_state.value.continuousMode && isAudioRecordStreamMode(_state.value.continuousEngineMode)) {
+                if (_state.value.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API) {
+                    startCloudSttContinuous()
+                } else {
+                    startVoskContinuousOrDownload()
+                }
+                return@runOnMain
+            }
             startListeningInternal(forceStandard = !_state.value.preferOffline)
         }
     }
@@ -123,6 +325,14 @@ class LocalVoiceEngine(
             refreshCapabilities()
             hasRetriedStandardStt = false
             interruptSpeakingInternal(reason = "User barge-in", targetPhaseAfterStop = VoicePhase.IDLE)
+            if (_state.value.continuousMode && isAudioRecordStreamMode(_state.value.continuousEngineMode)) {
+                if (_state.value.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API) {
+                    startCloudSttContinuous()
+                } else {
+                    startVoskContinuousOrDownload()
+                }
+                return@runOnMain
+            }
             startListeningInternal(forceStandard = !_state.value.preferOffline)
         }
     }
@@ -156,18 +366,26 @@ class LocalVoiceEngine(
                 return@runOnMain
             }
 
-            // TTS echo guard: only pause/suppress STT when audio playback will actually run.
+            // TTS echo guard: only suppress/gate STT when audio playback will actually run.
             if (!VoiceReplyFormatter.shouldSuppressSttForSpeak(ttsMuted = _state.value.ttsMuted, ttsReady = _state.value.ttsReady)) {
                 return@runOnMain
             }
             cancelContinuousRestart()
-            destroyRecognizerInternal()
+            val keepVoskOpen = isAudioRecordStreamMode(_state.value.continuousEngineMode) &&
+                voskEngine.isRunning
+            if (keepVoskOpen) {
+                // Keep AudioRecord open and simply drop recognizer frames while TTS plays (zero chimes).
+                voskEngine.setTtsSuppressed(true)
+            } else {
+                destroyRecognizerInternal()
+            }
             val utteranceId = "skydive_${UUID.randomUUID().toString().take(8)}"
             activeUtteranceId = utteranceId
             _state.update {
                 it.copy(
                     phase = VoicePhase.SPEAKING,
                     suppressedForTts = it.continuousMode,
+                    voskFramesGatedForTts = keepVoskOpen,
                     partialTranscript = "",
                     lastSpokenReply = clean,
                     lastError = null,
@@ -199,6 +417,9 @@ class LocalVoiceEngine(
         reason: String = "Stop requested",
         disableContinuous: Boolean = false,
     ) {
+        // Trigger stream stop + cancel in-flight transcription immediately (deadlock-safe on audio thread).
+        cancelPendingTranscriptions()
+        voskEngine.stop(reason)
         runOnMain {
             cancelContinuousRestart()
             interruptSpeakingInternal(reason = reason, targetPhaseAfterStop = VoicePhase.IDLE)
@@ -208,6 +429,9 @@ class LocalVoiceEngine(
                     phase = VoicePhase.IDLE,
                     continuousMode = if (disableContinuous) false else it.continuousMode,
                     suppressedForTts = false,
+                    voskFramesGatedForTts = false,
+                    cloudSttVadSpeaking = false,
+                    cloudSttStopGuardActive = false,
                     partialTranscript = "",
                     statusNotice = reason,
                 )
@@ -221,6 +445,10 @@ class LocalVoiceEngine(
             if (destroyed) return@runOnMain
             destroyed = true
             cancelContinuousRestart()
+            cancelPendingTranscriptions()
+            transcriptionChannel.close()
+            engineScope.cancel()
+            voskEngine.destroy()
             destroyRecognizerInternal()
             tts?.let { engine ->
                 try {
@@ -281,11 +509,19 @@ class LocalVoiceEngine(
                         runOnMain {
                             if (utteranceId == activeUtteranceId) {
                                 cancelContinuousRestart()
-                                destroyRecognizerInternal()
+                                val keepVoskOpen =
+                                    isAudioRecordStreamMode(_state.value.continuousEngineMode) &&
+                                        voskEngine.isRunning
+                                if (keepVoskOpen) {
+                                    voskEngine.setTtsSuppressed(true)
+                                } else {
+                                    destroyRecognizerInternal()
+                                }
                                 _state.update {
                                     it.copy(
                                         phase = VoicePhase.SPEAKING,
                                         suppressedForTts = it.continuousMode,
+                                        voskFramesGatedForTts = keepVoskOpen,
                                     )
                                 }
                             }
@@ -296,13 +532,25 @@ class LocalVoiceEngine(
                         runOnMain {
                             if (utteranceId == activeUtteranceId) {
                                 activeUtteranceId = null
+                                val isVoskStreaming =
+                                    isAudioRecordStreamMode(_state.value.continuousEngineMode) &&
+                                        voskEngine.isRunning
+                                if (isVoskStreaming) {
+                                    voskEngine.setTtsSuppressed(false, cooldownMs = TTS_ECHO_COOLDOWN_MS)
+                                }
                                 _state.update { current ->
                                     current.copy(
-                                        phase = if (current.phase == VoicePhase.SPEAKING) VoicePhase.IDLE else current.phase,
+                                        phase = if (isVoskStreaming && current.continuousMode) {
+                                            VoicePhase.LISTENING
+                                        } else if (current.phase == VoicePhase.SPEAKING) {
+                                            VoicePhase.IDLE
+                                        } else {
+                                            current.phase
+                                        },
                                         suppressedForTts = false,
                                     )
                                 }
-                                if (_state.value.continuousMode && !_state.value.ttsMuted) {
+                                if (!isVoskStreaming && _state.value.continuousMode && !_state.value.ttsMuted) {
                                     scheduleContinuousRestart(TTS_ECHO_COOLDOWN_MS, "TTS echo cooldown")
                                 }
                             }
@@ -322,10 +570,20 @@ class LocalVoiceEngine(
                         runOnMain {
                             if (utteranceId == activeUtteranceId) {
                                 activeUtteranceId = null
+                                if (voskEngine.isRunning) {
+                                    voskEngine.setTtsSuppressed(false, cooldownMs = 0L)
+                                }
                                 _state.update { current ->
                                     current.copy(
-                                        phase = if (current.phase == VoicePhase.SPEAKING) VoicePhase.IDLE else current.phase,
+                                        phase = if (voskEngine.isRunning && current.continuousMode) {
+                                            VoicePhase.LISTENING
+                                        } else if (current.phase == VoicePhase.SPEAKING) {
+                                            VoicePhase.IDLE
+                                        } else {
+                                            current.phase
+                                        },
                                         suppressedForTts = false,
+                                        voskFramesGatedForTts = false,
                                     )
                                 }
                             }
@@ -343,6 +601,12 @@ class LocalVoiceEngine(
         runOnMain {
             if (utteranceId == activeUtteranceId) {
                 activeUtteranceId = null
+                val isVoskStreaming =
+                    isAudioRecordStreamMode(_state.value.continuousEngineMode) &&
+                        voskEngine.isRunning
+                if (isVoskStreaming) {
+                    voskEngine.setTtsSuppressed(false, cooldownMs = TTS_ECHO_COOLDOWN_MS)
+                }
                 _state.update {
                     it.copy(
                         phase = VoicePhase.ERROR,
@@ -354,10 +618,279 @@ class LocalVoiceEngine(
                         },
                     )
                 }
-                if (_state.value.continuousMode && !_state.value.ttsMuted) {
+                if (!isVoskStreaming && _state.value.continuousMode && !_state.value.ttsMuted) {
                     scheduleContinuousRestart(TTS_ECHO_COOLDOWN_MS, "TTS error recovery")
                 }
             }
+        }
+    }
+
+    private fun startCloudSttContinuous() {
+        val hasKey = !apiKeyProvider().isNullOrBlank()
+        if (!hasKey) {
+            _state.update {
+                it.copy(
+                    continuousMode = false,
+                    cloudSttHasApiKey = false,
+                    cloudSttStatusNotice = GeminiAudioTranscriber.MISSING_KEY_MESSAGE,
+                    lastError = GeminiAudioTranscriber.MISSING_KEY_MESSAGE,
+                    statusNotice = GeminiAudioTranscriber.MISSING_KEY_MESSAGE,
+                )
+            }
+            return
+        }
+        if (voskEngine.isRunning) {
+            voskEngine.setTtsSuppressed(false, cooldownMs = 0L)
+            _state.update {
+                it.copy(
+                    phase = VoicePhase.LISTENING,
+                    voskAudioStreamOpen = true,
+                    cloudSttHasApiKey = true,
+                    cloudSttStatusNotice = null,
+                    voskFramesGatedForTts = false,
+                    suppressedForTts = false,
+                    statusNotice = "API Voice live · Zero chimes",
+                )
+            }
+            return
+        }
+        val guardDir = if (voskModelManager.refreshStatus().status == VoskModelStatus.READY) {
+            voskModelManager.getModelDir()
+        } else {
+            null
+        }
+        _state.update {
+            it.copy(
+                cloudSttHasApiKey = true,
+                cloudSttStatusNotice = null,
+                lastError = null,
+                statusNotice = if (guardDir != null) {
+                    "API Voice live (offline Vosk stop guard ON)"
+                } else {
+                    "API Voice live (standalone VAD)"
+                },
+            )
+        }
+        voskEngine.startCloudVad(guardDir)
+    }
+
+    private fun handleCloudUtteranceCaptured(pcmBytes: ByteArray) {
+        val gen = transcriptionGeneration.get()
+        Log.d(VOSK_TAG, "Cloud STT queued (pcmBytes=${pcmBytes.size})")
+        val accepted = transcriptionChannel.trySend(QueuedUtterance(gen, pcmBytes)).isSuccess
+        if (!accepted) {
+            Log.w(VOSK_TAG, "Cloud STT queue full; dropped oldest utterance")
+        }
+    }
+
+    private suspend fun runTranscriptionQueueLoop() {
+        for (item in transcriptionChannel) {
+            if (destroyed || item.generation != transcriptionGeneration.get()) continue
+            val apiKey = apiKeyProvider()?.trim().orEmpty()
+            if (apiKey.isEmpty()) {
+                _state.update {
+                    it.copy(
+                        cloudSttHasApiKey = false,
+                        cloudSttTranscribing = false,
+                        cloudSttStatusNotice = GeminiAudioTranscriber.MISSING_KEY_MESSAGE,
+                        lastError = GeminiAudioTranscriber.MISSING_KEY_MESSAGE,
+                    )
+                }
+                continue
+            }
+            _state.update {
+                it.copy(
+                    cloudSttHasApiKey = true,
+                    cloudSttTranscribing = true,
+                    cloudSttStatusNotice = "Transcribing…",
+                )
+            }
+            val wavBytes = PcmWavEncoder.encode(item.pcmBytes)
+            val modelId = _state.value.cloudSttModelId
+            Log.d(VOSK_TAG, "Cloud STT POST model=$modelId wavBytes=${wavBytes.size}")
+            val result = geminiTranscriber.transcribeWav(
+                wavBytes = wavBytes,
+                apiKey = apiKey,
+                modelId = modelId,
+            )
+            _state.update { it.copy(cloudSttTranscribing = false) }
+            if (destroyed || item.generation != transcriptionGeneration.get()) continue
+
+            result.fold(
+                onSuccess = { transcript ->
+                    val clean = transcript.trim()
+                    if (clean.isEmpty()) {
+                        _state.update { it.copy(cloudSttStatusNotice = null) }
+                    } else {
+                        Log.d(TAG, "Cloud STT transcript received (len=${clean.length})")
+                        runOnMain {
+                            if (destroyed || item.generation != transcriptionGeneration.get()) return@runOnMain
+                            val consumedAsStop = onPartialTranscript(clean)
+                            if (consumedAsStop) return@runOnMain
+                            _state.update { current ->
+                                current.copy(
+                                    phase = if (current.continuousMode && voskEngine.isRunning) VoicePhase.LISTENING else VoicePhase.IDLE,
+                                    partialTranscript = "",
+                                    finalTranscript = clean,
+                                    cloudSttStatusNotice = null,
+                                    lastError = null,
+                                )
+                            }
+                            onFinalTranscript(clean)
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    if (err is CancellationException) return@fold
+                    val msg = err.message ?: "API voice transcription failed."
+                    Log.w(TAG, "Cloud STT error: $msg")
+                    _state.update {
+                        it.copy(
+                            cloudSttStatusNotice = msg,
+                            lastError = msg,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun handleVadSpeakingChanged(speaking: Boolean) {
+        _state.update { it.copy(cloudSttVadSpeaking = speaking) }
+    }
+
+    private fun handleVadLevelUpdated(rms: Double, peakRms: Double, thresholdRms: Double) {
+        _state.update {
+            it.copy(
+                cloudSttLastRms = rms,
+                cloudSttPeakRms = peakRms,
+            )
+        }
+    }
+
+    private fun handleStopGuardStateChanged(active: Boolean) {
+        _state.update { it.copy(cloudSttStopGuardActive = active) }
+    }
+
+    private fun cancelPendingTranscriptions() {
+        transcriptionGeneration.incrementAndGet()
+        geminiTranscriber.cancelActive()
+        _state.update { it.copy(cloudSttTranscribing = false) }
+    }
+
+    private fun isAudioRecordStreamMode(mode: ContinuousEngineMode): Boolean =
+        mode == ContinuousEngineMode.VOSK_STREAMING || mode == ContinuousEngineMode.CLOUD_STT_API
+
+    private fun startVoskContinuousOrDownload() {
+        if (voskEngine.isRunning) {
+            voskEngine.setTtsSuppressed(false, cooldownMs = 0L)
+            _state.update {
+                it.copy(
+                    phase = VoicePhase.LISTENING,
+                    voskAudioStreamOpen = true,
+                    voskFramesGatedForTts = false,
+                    suppressedForTts = false,
+                    statusNotice = "Live stream · Zero chimes",
+                )
+            }
+            return
+        }
+        val modelState = voskModelManager.refreshStatus()
+        if (modelState.status == VoskModelStatus.READY) {
+            voskEngine.start(voskModelManager.getModelDir())
+        } else if (modelState.status != VoskModelStatus.DOWNLOADING &&
+            modelState.status != VoskModelStatus.UNPACKING
+        ) {
+            _state.update {
+                it.copy(
+                    statusNotice = "Downloading offline Vosk model (~40 MB)…",
+                    lastError = null,
+                )
+            }
+            engineScope.launch {
+                voskModelManager.ensureModelReady()
+            }
+        }
+    }
+
+    private fun handleVoskPartial(partial: String): Boolean {
+        _state.update { it.copy(partialTranscript = partial) }
+        return onPartialTranscript(partial)
+    }
+
+    private fun handleVoskFinal(transcript: String) {
+        runOnMain {
+            if (destroyed) return@runOnMain
+            _state.update { current ->
+                current.copy(
+                    phase = if (current.continuousMode && voskEngine.isRunning) VoicePhase.LISTENING else VoicePhase.IDLE,
+                    partialTranscript = "",
+                    finalTranscript = transcript,
+                    lastError = null,
+                )
+            }
+            onFinalTranscript(transcript)
+        }
+    }
+
+    private fun handleVoskStreamState(open: Boolean) {
+        runOnMain {
+            if (destroyed) return@runOnMain
+            _state.update { current ->
+                current.copy(
+                    voskAudioStreamOpen = open,
+                    phase = when {
+                        open && current.phase != VoicePhase.SPEAKING -> VoicePhase.LISTENING
+                        !open && current.phase == VoicePhase.LISTENING -> VoicePhase.IDLE
+                        else -> current.phase
+                    },
+                    partialTranscript = if (open) current.partialTranscript else "",
+                    voskFramesGatedForTts = if (open) current.voskFramesGatedForTts else false,
+                    statusNotice = when {
+                        !open -> current.statusNotice
+                        current.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API ->
+                            if (current.cloudSttStopGuardActive) {
+                                "API Voice live (offline Vosk stop guard ON)"
+                            } else {
+                                "API Voice live (standalone VAD)"
+                            }
+                        else -> "Live Vosk stream (AudioRecord open once)"
+                    },
+                )
+            }
+        }
+    }
+
+    private fun handleVoskTtsGate(gated: Boolean) {
+        runOnMain {
+            if (destroyed) return@runOnMain
+            _state.update { current ->
+                current.copy(
+                    voskFramesGatedForTts = gated,
+                    suppressedForTts = gated && current.continuousMode,
+                )
+            }
+        }
+    }
+
+    private fun handleVoskFatalError(message: String) {
+        runOnMain {
+            if (destroyed) return@runOnMain
+            cancelContinuousRestart()
+            _state.update {
+                it.copy(
+                    phase = VoicePhase.ERROR,
+                    continuousMode = false,
+                    voskAudioStreamOpen = false,
+                    voskFramesGatedForTts = false,
+                    cloudSttVadSpeaking = false,
+                    cloudSttStopGuardActive = false,
+                    suppressedForTts = false,
+                    partialTranscript = "",
+                    lastError = message,
+                )
+            }
+            onFatalListeningError(message)
         }
     }
 
@@ -578,6 +1111,9 @@ class LocalVoiceEngine(
         val wasSpeaking = _state.value.phase == VoicePhase.SPEAKING || activeUtteranceId != null
         val t0 = SystemClock.elapsedRealtime()
         activeUtteranceId = null
+        if (voskEngine.isRunning) {
+            voskEngine.setTtsSuppressed(false, cooldownMs = 0L)
+        }
         try {
             tts?.stop()
         } catch (e: Exception) {
@@ -590,6 +1126,7 @@ class LocalVoiceEngine(
                 it.copy(
                     phase = targetPhaseAfterStop,
                     suppressedForTts = false,
+                    voskFramesGatedForTts = false,
                     lastBargeInLatencyMs = elapsedMs,
                     bargeInCount = it.bargeInCount + 1,
                     statusNotice = "Interrupted ($reason) in ${elapsedMs} ms",
@@ -600,12 +1137,22 @@ class LocalVoiceEngine(
 
     private fun scheduleContinuousRestart(delayMs: Long, reason: String) {
         cancelContinuousRestart()
-        if (destroyed || !_state.value.continuousMode || activeUtteranceId != null || _state.value.phase == VoicePhase.SPEAKING) {
+        if (destroyed ||
+            !_state.value.continuousMode ||
+            _state.value.continuousEngineMode != ContinuousEngineMode.ANDROID_STT ||
+            activeUtteranceId != null ||
+            _state.value.phase == VoicePhase.SPEAKING
+        ) {
             return
         }
         val runnable = Runnable {
             continuousRestartRunnable = null
-            if (destroyed || !_state.value.continuousMode || activeUtteranceId != null || _state.value.phase == VoicePhase.SPEAKING) {
+            if (destroyed ||
+                !_state.value.continuousMode ||
+                _state.value.continuousEngineMode != ContinuousEngineMode.ANDROID_STT ||
+                activeUtteranceId != null ||
+                _state.value.phase == VoicePhase.SPEAKING
+            ) {
                 return@Runnable
             }
             Log.d(TAG, "Continuous STT restart (${delayMs}ms): $reason")
@@ -645,7 +1192,9 @@ class LocalVoiceEngine(
 
     companion object {
         private const val TAG = "MobileUse"
+        private const val VOSK_TAG = "VoskVoice"
         const val CONTINUOUS_RESTART_BACKOFF_MS = 300L
         const val TTS_ECHO_COOLDOWN_MS = 350L
+        private const val MAX_PENDING_TRANSCRIPTIONS = 8
     }
 }

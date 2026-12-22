@@ -15,6 +15,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.skydive.mobileuse.accessibility.GestureResult
 import com.skydive.mobileuse.accessibility.UiTreePruner
+import com.skydive.mobileuse.audio.ContinuousEngineMode
+import com.skydive.mobileuse.audio.VadSensitivity
 import com.skydive.mobileuse.audio.VoicePhase
 import com.skydive.mobileuse.audio.VoiceReplyFormatter
 import com.skydive.mobileuse.brain.BrainEvent
@@ -801,6 +803,38 @@ class DashboardViewModel(
 
     fun setContinuousVoiceMode(enabled: Boolean) {
         runtime.setContinuousVoiceMode(enabled)
+    }
+
+    fun onContinuousEngineModeSelected(mode: ContinuousEngineMode) {
+        runtime.setContinuousEngineMode(mode)
+        if (mode == ContinuousEngineMode.CLOUD_STT_API && !runtime.apiKeyStore.hasApiKey()) {
+            _uiState.update { current ->
+                current.copy(
+                    apiKeyPromptNotice = "Add API key in Developer Diagnostics → Brain Provider or switch to Local Vosk.",
+                )
+            }
+        }
+    }
+
+    fun onCloudSttModelIdChanged(modelId: String) {
+        runtime.setCloudSttModelId(modelId)
+    }
+
+    fun onVadSensitivitySelected(sensitivity: VadSensitivity) {
+        runtime.setVadSensitivity(sensitivity)
+    }
+
+    fun onOpenDiagnosticsForApiKey() {
+        _uiState.update { current ->
+            current.copy(
+                apiKeyPromptNotice = "Add API key in Developer Diagnostics → Brain Provider or switch to Local Vosk.",
+                expandDiagnosticsNonce = current.expandDiagnosticsNonce + 1,
+            )
+        }
+    }
+
+    fun onDownloadVoskModel() {
+        runtime.downloadOrVerifyVoskModel()
     }
 
     fun startVoiceOrBargeIn(useOrchestratorWhenIdle: Boolean = false) {

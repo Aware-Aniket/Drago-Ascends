@@ -1,7 +1,9 @@
 package com.skydive.mobileuse
 
+import com.skydive.mobileuse.audio.ContinuousEngineMode
 import com.skydive.mobileuse.audio.VoiceReplyFormatter
 import com.skydive.mobileuse.audio.VoiceState
+import com.skydive.mobileuse.audio.VoskModelStatus
 import com.skydive.mobileuse.core.model.AgentAction
 import com.skydive.mobileuse.core.model.AnnotationShape
 import com.skydive.mobileuse.core.model.GlobalActionType
@@ -122,8 +124,13 @@ class VoiceReplyFormatterTest {
     }
 
     @Test
-    fun defaultsTtsMutedOffAndNeverSuppressesSttWhenMuted() {
-        assertTrue(VoiceState().ttsMuted)
+    fun defaultsTtsMutedOffVoskStreamingAndNeverSuppressesSttWhenMuted() {
+        val defaultState = VoiceState()
+        assertEquals(3, ContinuousEngineMode.entries.size)
+        assertEquals(ContinuousEngineMode.VOSK_STREAMING, defaultState.continuousEngineMode)
+        assertEquals(VoskModelStatus.MISSING, defaultState.voskModelStatus)
+        assertEquals("gemini-3.5-flash-lite", defaultState.cloudSttModelId)
+        assertTrue(defaultState.ttsMuted)
         assertFalse(OrchestratorConfig().speakReplies)
         assertFalse(VoiceReplyFormatter.shouldSuppressSttForSpeak(ttsMuted = true, ttsReady = true))
         assertFalse(VoiceReplyFormatter.shouldSuppressSttForSpeak(ttsMuted = true, ttsReady = false))

@@ -12,7 +12,7 @@ A Kotlin + Jetpack Compose (Material 3) Android **"Mobile Use"** assistant built
 flowchart TD
     UI["Skydive Home (Compose UI)\nHero Voice Button · Local/API Chip · Diagnostics"] -->|"observes StateFlows"| Holder["AgentRuntimeHolder\n(App/Service-Scoped Singleton)"]
     A11ySvc["MobileUseAccessibilityService\n(Vol-Down x2 Kill Switch · WindowMetrics)"] <--> Holder
-    Holder --> Voice["LocalVoiceEngine\n(Continuous SpeechRecognizer · Stop Words)"]
+    Holder --> Voice["LocalVoiceEngine\n(Vosk Streaming | API Voice STT | Android STT)"]
     Holder --> Orch["MobileUseOrchestrator\n(FIFO Queue · Anti-Loop Breaker · 1-Turn Tutor)"]
     Orch --> Perc["HybridPerception\n(Pruned UI Tree + 540px JPEG)"]
     Orch --> Port{"BrainProviderMode"}
@@ -32,9 +32,11 @@ flowchart TD
   - **Local Ollama (`LOCAL_OLLAMA`, default):** Talks to `http://127.0.0.1:11434/api/chat` over `adb reverse tcp:11434 tcp:11434` (or LAN IP) running `qwen3.5:4b` (switchable to `qwen3-vl:4b`) with zero API keys and `think: false` for fast steps.
   - **Optional Cloud API (`CLOUD_API`):** OpenAI-compatible `POST {baseUrl}/chat/completions` client (`CloudOpenAiBrain`) supporting JSON responses and SSE `text/event-stream`, image gating on `FLAG_SECURE`, and editable presets (**Gemini** OpenAI-compat e.g. `gemini-2.5-flash` / `gemini-3.5-flash-lite`, **OpenRouter**, **OpenAI**, **Groq**).
   - Both backends share the exact same 8-tool schema (`MobileUseToolSchema`), `PromptSanitizer`, `SafetyGateEngine`, and `TraceLogger`.
-- **Uninterrupted Continuous Hands-Free Voice Mode**
-  - On-device `SpeechRecognizer` auto-restarts with a ~300 ms backoff across commands and silence timeouts.
-  - **TTS defaults to OFF (`speakReplies = false`, `ttsMuted = true`)** so spoken output never pauses the mic with echo-guard cooldowns; feedback uses crisp auto-fading floating caption pills + subtle `VibratorManager` haptics (`TICK` / `CLICK` / `HEAVY_CLICK`). Toggle **`Voice replies: ON/OFF`** anytime from **Skydive Home**.
+- **True Constant Listening & Tri-Mode Voice Engine (`ContinuousEngineMode`)**
+  - **Local Vosk Streaming (`VOSK_STREAMING`, default):** Single continuously open `16 kHz` mono `PCM_16BIT` `AudioRecord` (`VOICE_RECOGNITION`) feeding offline `vosk-android:0.3.75` + `jna:5.18.1@aar` (16 KB page-aligned) with zero mic restarts and zero repeated system chimes. Lazily downloads and zip-slip-safely unpacks `vosk-model-small-en-us-0.15` (~40 MB) once into `filesDir/vosk/` (also detects `adb push` side-loads).
+  - **API Voice STT (`CLOUD_STT_API`, optional):** Reuses the same single open `AudioRecord` stream with an RMS hysteresis VAD (`EnergyVadSegmenter`, default `220.0` enter / `132.0` keep-speaking, `200 ms` min speech, live `Low 160` / `Normal 220` / `High 350` chips + 1/sec RMS diagnostics in Developer Diagnostics). Encodes utterances with `PcmWavEncoder` and transcribes sequentially off-thread on `Dispatchers.IO` via `GeminiAudioTranscriber` (`gemini-3.5-flash-lite`, `x-goog-api-key` header using the existing Android Keystore key — never in URLs or logs). When the local Vosk model is on disk, it co-runs strictly as a zero-latency offline speech-presence & emergency stop-word gate so noise bumps never hit the API.
+  - **Android STT fallback (`ANDROID_STT`):** On-device `SpeechRecognizer` loop with ~300 ms restart backoff (available in Developer Diagnostics).
+  - **TTS defaults to OFF (`speakReplies = false`, `ttsMuted = true`)** so spoken output never pauses the mic with echo-guard cooldowns; when manually enabled in streaming modes, frames are gated during playback + 350 ms cooldown while `AudioRecord` stays open. Feedback uses crisp auto-fading floating caption pills + subtle `VibratorManager` haptics (`TICK` / `CLICK` / `HEAVY_CLICK`).
   - **Mid-task FIFO Command Queueing:** Non-stop voice commands spoken while a task is running queue cleanly (`Queued (#N): …`) and auto-run after `Done` or `maxSteps`.
   - **Instant Voice Stop Words:** Pure-Kotlin ICU-safe `VoiceCommandClassifier` checks both partial and final transcripts for stop phrases (`"stop"`, `"wait wait"`, `"hold on"`, `"cancel"`, `"abort"`, etc.) while ignoring false positives like `"search stop motion"`.
 - **Dual Trusted `TYPE_ACCESSIBILITY_OVERLAY` Windows**
@@ -97,7 +99,7 @@ adb shell pm list packages --user 10 com.skydive.mobileuse  # package:com.skydiv
 ### 4. First Launch on Device
 1. Open **Skydive** and expand **Developer Diagnostics** to enable **Skydive Mobile Use** in Accessibility Settings and grant **RECORD_AUDIO** (and **POST_NOTIFICATIONS** if using MediaProjection capture).
 2. *(Optional)* To use a Cloud API provider instead of Local Ollama, tap the **`Local`** chip on **Skydive Home** (or open **Developer Diagnostics → Brain Provider**), select a preset (`Gemini`, `OpenRouter`, `OpenAI`, `Groq`), edit Base URL / Model ID as needed, paste your key, tap **Save Key** (stored in Android Keystore), and tap **Test API**.
-3. Tap the **Hero Voice Button** on **Skydive Home** (or the floating pill Mic button over any app) to start hands-free voice control.
+3. Tap the **Hero Voice Button** on **Skydive Home** (or the floating pill Mic button over any app) to start hands-free voice control. Switch quickly between **`Local Vosk`** (default offline streaming; one-time ~40 MB download) and **`API Voice`** (`CLOUD_STT_API` using your saved Gemini Keystore key) right on **Skydive Home**, or pick **`Android STT`** fallback and tune live VAD sensitivity inside **Developer Diagnostics**.
 
 ---
 

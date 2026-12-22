@@ -1,5 +1,34 @@
 package com.skydive.mobileuse.audio
 
+enum class ContinuousEngineMode(val label: String, val shortLabel: String) {
+    VOSK_STREAMING("Vosk Streaming", "Local Vosk"),
+    CLOUD_STT_API("API Voice STT", "API Voice"),
+    ANDROID_STT("Android STT", "Android STT"),
+}
+
+enum class VadSensitivity(
+    val label: String,
+    val rmsThreshold: Double,
+) {
+    LOW("Low (160)", 160.0),
+    NORMAL("Normal (220)", 220.0),
+    HIGH("High (350)", 350.0),
+}
+
+enum class VoskModelStatus(val label: String) {
+    MISSING("Model missing"),
+    DOWNLOADING("Downloading"),
+    UNPACKING("Unpacking"),
+    READY("Model ready"),
+    ERROR("Model error"),
+}
+
+data class VoskModelState(
+    val status: VoskModelStatus = VoskModelStatus.MISSING,
+    val progressPercent: Int = 0,
+    val errorMessage: String? = null,
+)
+
 enum class VoicePhase(val label: String) {
     IDLE("Idle"),
     LISTENING("Listening"),
@@ -14,7 +43,22 @@ data class VoiceState(
     val offlineSttSupported: Boolean = false,
     val usingOfflineStt: Boolean = false,
     val preferOffline: Boolean = true,
+    val continuousEngineMode: ContinuousEngineMode = ContinuousEngineMode.VOSK_STREAMING,
     val continuousMode: Boolean = false,
+    val voskModelStatus: VoskModelStatus = VoskModelStatus.MISSING,
+    val voskDownloadProgress: Int = 0,
+    val voskModelError: String? = null,
+    val voskAudioStreamOpen: Boolean = false,
+    val voskFramesGatedForTts: Boolean = false,
+    val cloudSttModelId: String = DEFAULT_CLOUD_STT_MODEL_ID,
+    val cloudSttHasApiKey: Boolean = false,
+    val cloudSttTranscribing: Boolean = false,
+    val cloudSttVadSpeaking: Boolean = false,
+    val cloudSttStopGuardActive: Boolean = false,
+    val cloudSttStatusNotice: String? = null,
+    val vadSensitivity: VadSensitivity = VadSensitivity.NORMAL,
+    val cloudSttLastRms: Double = 0.0,
+    val cloudSttPeakRms: Double = 0.0,
     val suppressedForTts: Boolean = false,
     val ttsReady: Boolean = false,
     val ttsMuted: Boolean = true,
@@ -25,4 +69,8 @@ data class VoiceState(
     val bargeInCount: Int = 0,
     val statusNotice: String? = null,
     val lastError: String? = null,
-)
+) {
+    companion object {
+        const val DEFAULT_CLOUD_STT_MODEL_ID = "gemini-3.5-flash-lite"
+    }
+}

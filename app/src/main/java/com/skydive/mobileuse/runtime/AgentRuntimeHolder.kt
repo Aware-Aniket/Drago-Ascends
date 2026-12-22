@@ -8,7 +8,9 @@ import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.skydive.mobileuse.audio.ContinuousEngineMode
 import com.skydive.mobileuse.audio.LocalVoiceEngine
+import com.skydive.mobileuse.audio.VadSensitivity
 import com.skydive.mobileuse.audio.VoiceClassification
 import com.skydive.mobileuse.audio.VoiceCommandClassifier
 import com.skydive.mobileuse.audio.VoicePhase
@@ -74,6 +76,9 @@ data class RuntimeSettingsSnapshot(
     val visionModeEnabled: Boolean = false,
     val speakReplies: Boolean = false,
     val silentActionNarration: Boolean = true,
+    val continuousEngineMode: ContinuousEngineMode = ContinuousEngineMode.VOSK_STREAMING,
+    val cloudSttModelId: String = VoiceState.DEFAULT_CLOUD_STT_MODEL_ID,
+    val vadSensitivity: VadSensitivity = VadSensitivity.NORMAL,
 )
 
 enum class HapticKind {
@@ -139,6 +144,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
 
     val voiceEngine: LocalVoiceEngine = LocalVoiceEngine(
         context = appContext,
+        apiKeyProvider = { apiKeyStore.readApiKey() },
         onPartialTranscript = ::handlePartialVoiceTranscript,
         onFatalListeningError = { err ->
             Log.w(TAG, "Background STT fatal error disabled continuous mode: $err")
@@ -257,6 +263,10 @@ class AgentRuntimeHolder private constructor(context: Context) {
 
     init {
         voiceEngine.setTtsMuted(!_settings.value.speakReplies)
+        voiceEngine.setCloudSttModelId(_settings.value.cloudSttModelId)
+        voiceEngine.setVadSensitivity(_settings.value.vadSensitivity)
+        voiceEngine.setContinuousEngineMode(_settings.value.continuousEngineMode)
+        voiceEngine.refreshCloudSttApiKeyStatus()
         runtimeScope.launch {
             orchestrator.state.collect { snap ->
                 if (snap.lastActionSummary != null && snap.lastActionSummary != lastRecordedActionSummary) {
@@ -395,11 +405,13 @@ class AgentRuntimeHolder private constructor(context: Context) {
     fun saveApiKey(rawKey: String) {
         apiKeyStore.saveApiKey(rawKey)
         _settings.update { it.copy(hasApiKey = apiKeyStore.hasApiKey()) }
+        voiceEngine.refreshCloudSttApiKeyStatus()
     }
 
     fun clearApiKey() {
         apiKeyStore.clearApiKey()
         _settings.update { it.copy(hasApiKey = false) }
+        voiceEngine.refreshCloudSttApiKeyStatus()
     }
 
     fun setPacing(pacing: GesturePacing) {
@@ -427,6 +439,31 @@ class AgentRuntimeHolder private constructor(context: Context) {
         _settings.update { it.copy(silentActionNarration = enabled) }
     }
 
+    fun setContinuousEngineMode(mode: ContinuousEngineMode) {
+        _settings.update { it.copy(continuousEngineMode = mode) }
+        prefs.edit().putString(KEY_CONTINUOUS_ENGINE_MODE, mode.name).apply()
+        voiceEngine.setContinuousEngineMode(mode)
+        Log.d(TAG, "Continuous voice engine mode updated to ${mode.name}")
+    }
+
+    fun setCloudSttModelId(modelId: String) {
+        val clean = modelId.trim().ifEmpty { VoiceState.DEFAULT_CLOUD_STT_MODEL_ID }
+        _settings.update { it.copy(cloudSttModelId = clean) }
+        prefs.edit().putString(KEY_CLOUD_STT_MODEL_ID, clean).apply()
+        voiceEngine.setCloudSttModelId(clean)
+    }
+
+    fun setVadSensitivity(sensitivity: VadSensitivity) {
+        _settings.update { it.copy(vadSensitivity = sensitivity) }
+        prefs.edit().putString(KEY_VAD_SENSITIVITY, sensitivity.name).apply()
+        voiceEngine.setVadSensitivity(sensitivity)
+        Log.d(TAG, "VAD sensitivity updated to ${sensitivity.name} (thr=${sensitivity.rmsThreshold})")
+    }
+
+    fun downloadOrVerifyVoskModel() {
+        voiceEngine.downloadOrVerifyVoskModel()
+    }
+
     fun setContinuousVoiceMode(enabled: Boolean) {
         if (enabled) {
             val granted = ContextCompat.checkSelfPermission(
@@ -438,7 +475,9 @@ class AgentRuntimeHolder private constructor(context: Context) {
                 return
             }
             voiceEngine.setContinuousMode(true)
-            startVoiceOrBargeIn(useOrchestratorWhenIdle = true)
+            if (_settings.value.continuousEngineMode == ContinuousEngineMode.ANDROID_STT) {
+                startVoiceOrBargeIn(useOrchestratorWhenIdle = true)
+            }
         } else {
             voiceEngine.setContinuousMode(false)
             orchestrator.onListeningStopped()
@@ -459,11 +498,17 @@ class AgentRuntimeHolder private constructor(context: Context) {
             return
         }
         val vs = voiceEngine.state.value
-        if (vs.phase == VoicePhase.SPEAKING || vs.phase == VoicePhase.THINKING) {
+        if (vs.phase == VoicePhase.SPEAKING) {
             startVoiceOrBargeIn(useOrchestratorWhenIdle = true)
-        } else if (vs.continuousMode && vs.phase == VoicePhase.LISTENING) {
+        } else if (vs.continuousMode && (vs.phase == VoicePhase.LISTENING || vs.voskAudioStreamOpen)) {
             voiceEngine.setContinuousMode(false)
             orchestrator.onListeningStopped()
+        } else if (vs.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING ||
+            vs.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API
+        ) {
+            setContinuousVoiceMode(true)
+        } else if (vs.phase == VoicePhase.THINKING) {
+            startVoiceOrBargeIn(useOrchestratorWhenIdle = true)
         } else {
             startVoiceOrBargeIn(useOrchestratorWhenIdle = true)
         }
@@ -615,6 +660,17 @@ class AgentRuntimeHolder private constructor(context: Context) {
         val pacing = GesturePacing.entries.firstOrNull { it.name == pacingName }
             ?: GesturePacing.SUPERVISED
         val speakReplies = prefs.getBoolean(KEY_SPEAK_REPLIES, false)
+        val engineModeName = prefs.getString(
+            KEY_CONTINUOUS_ENGINE_MODE,
+            ContinuousEngineMode.VOSK_STREAMING.name,
+        )
+        val continuousEngineMode = ContinuousEngineMode.entries.firstOrNull { it.name == engineModeName }
+            ?: ContinuousEngineMode.VOSK_STREAMING
+        val cloudSttModelId = prefs.getString(KEY_CLOUD_STT_MODEL_ID, VoiceState.DEFAULT_CLOUD_STT_MODEL_ID)
+            ?.takeIf { it.isNotBlank() } ?: VoiceState.DEFAULT_CLOUD_STT_MODEL_ID
+        val vadName = prefs.getString(KEY_VAD_SENSITIVITY, VadSensitivity.NORMAL.name)
+        val vadSensitivity = VadSensitivity.entries.firstOrNull { it.name == vadName }
+            ?: VadSensitivity.NORMAL
         return RuntimeSettingsSnapshot(
             providerMode = mode,
             localBaseUrl = localBase,
@@ -624,6 +680,9 @@ class AgentRuntimeHolder private constructor(context: Context) {
             hasApiKey = apiKeyStore.hasApiKey(),
             pacing = pacing,
             speakReplies = speakReplies,
+            continuousEngineMode = continuousEngineMode,
+            cloudSttModelId = cloudSttModelId,
+            vadSensitivity = vadSensitivity,
         )
     }
 
@@ -653,6 +712,9 @@ class AgentRuntimeHolder private constructor(context: Context) {
         private const val KEY_CLOUD_MODEL_ID = "cloud_api_model_id"
         private const val KEY_PACING = "gesture_pacing"
         private const val KEY_SPEAK_REPLIES = "speak_replies_enabled"
+        private const val KEY_CONTINUOUS_ENGINE_MODE = "continuous_voice_engine_mode"
+        private const val KEY_CLOUD_STT_MODEL_ID = "cloud_stt_model_id"
+        private const val KEY_VAD_SENSITIVITY = "cloud_stt_vad_sensitivity"
         private const val STOP_DEDUP_WINDOW_MS = 400L
 
         @Volatile

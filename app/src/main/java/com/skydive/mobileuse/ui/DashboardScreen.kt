@@ -73,7 +73,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.skydive.mobileuse.audio.ContinuousEngineMode
+import com.skydive.mobileuse.audio.VadSensitivity
 import com.skydive.mobileuse.audio.VoicePhase
+import com.skydive.mobileuse.audio.VoskModelStatus
 import com.skydive.mobileuse.capture.CaptureServiceState
 import com.skydive.mobileuse.capture.ScreenCaptureState
 import com.skydive.mobileuse.core.model.BrainProviderMode
@@ -147,6 +150,11 @@ fun DashboardScreen(
     onOrchestratorSpeakToggled: (Boolean) -> Unit,
     onSilentActionNarrationToggled: (Boolean) -> Unit,
     onContinuousVoiceModeToggled: (Boolean) -> Unit,
+    onContinuousEngineModeSelected: (ContinuousEngineMode) -> Unit,
+    onCloudSttModelIdChanged: (String) -> Unit,
+    onVadSensitivitySelected: (VadSensitivity) -> Unit,
+    onOpenDiagnosticsForApiKey: () -> Unit,
+    onDownloadVoskModel: () -> Unit,
     onClearOrchestratorQueue: () -> Unit,
     onStartOrchestratorTask: () -> Unit,
     onStopOrchestratorTask: () -> Unit,
@@ -197,9 +205,12 @@ fun DashboardScreen(
                 uiState = uiState,
                 onToggleContinuousVoice = {
                     val v = uiState.voiceLoopback.voice
-                    val turnOn = !(v.continuousMode || v.phase == VoicePhase.LISTENING)
+                    val turnOn = !(v.continuousMode || v.phase == VoicePhase.LISTENING || v.voskAudioStreamOpen)
                     onContinuousVoiceModeToggled(turnOn)
                 },
+                onContinuousEngineModeSelected = onContinuousEngineModeSelected,
+                onOpenDiagnosticsForApiKey = onOpenDiagnosticsForApiKey,
+                onDownloadVoskModel = onDownloadVoskModel,
                 onPingOllama = onPingOllama,
                 onProviderModeSelected = onProviderModeSelected,
                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
@@ -265,6 +276,7 @@ fun DashboardScreen(
 
                     Phase7OrchestratorCard(
                         state = uiState.orchestrator,
+                        voiceState = uiState.voiceLoopback.voice,
                         continuousVoiceMode = uiState.voiceLoopback.voice.continuousMode,
                         sttSuppressedForTts = uiState.voiceLoopback.voice.suppressedForTts,
                         pacingMs = uiState.pacing.delayMs,
@@ -273,6 +285,11 @@ fun DashboardScreen(
                         onVisionToggled = onOrchestratorVisionToggled,
                         onSpeakToggled = onOrchestratorSpeakToggled,
                         onContinuousVoiceModeToggled = onContinuousVoiceModeToggled,
+                        onContinuousEngineModeSelected = onContinuousEngineModeSelected,
+                        onCloudSttModelIdChanged = onCloudSttModelIdChanged,
+                        onVadSensitivitySelected = onVadSensitivitySelected,
+                        onOpenDiagnosticsForApiKey = onOpenDiagnosticsForApiKey,
+                        onDownloadVoskModel = onDownloadVoskModel,
                         onClearQueue = onClearOrchestratorQueue,
                         onStartTask = onStartOrchestratorTask,
                         onStopTask = onStopOrchestratorTask,
@@ -425,6 +442,9 @@ fun DashboardScreen(
 private fun SkydiveHomeHeroCard(
     uiState: DashboardUiState,
     onToggleContinuousVoice: () -> Unit,
+    onContinuousEngineModeSelected: (ContinuousEngineMode) -> Unit,
+    onOpenDiagnosticsForApiKey: () -> Unit,
+    onDownloadVoskModel: () -> Unit,
     onPingOllama: () -> Unit,
     onProviderModeSelected: (BrainProviderMode) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -439,7 +459,12 @@ private fun SkydiveHomeHeroCard(
     val voice = uiState.voiceLoopback.voice
 
     val isListeningVisual = voice.phase == VoicePhase.LISTENING ||
+        voice.voskAudioStreamOpen ||
         (voice.continuousMode && snap.state == OrchestratorState.IDLE)
+    val isVoskModelPending = voice.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING &&
+        voice.voskModelStatus != VoskModelStatus.READY
+    val isCloudSttMode = voice.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API
+    val isCloudSttMissingKey = isCloudSttMode && !voice.cloudSttHasApiKey
     val (accentColor, primaryLabel, secondaryHint) = when {
         snap.state == OrchestratorState.AWAITING_CONFIRMATION -> Triple(
             Color(0xFFF59E0B),
@@ -461,21 +486,61 @@ private fun SkydiveHomeHeroCard(
             "Stopped",
             snap.errorMessage ?: "Tap to start again",
         )
+        isCloudSttMissingKey -> Triple(
+            Color(0xFFF59E0B),
+            "API Key Needed",
+            "Add API key in Diagnostics or switch to Local Vosk",
+        )
+        voice.voskFramesGatedForTts -> Triple(
+            Color(0xFF06B6D4),
+            "Speaking…",
+            "AudioRecord open · frames gated during reply",
+        )
         voice.suppressedForTts -> Triple(
             Color(0xFF06B6D4),
             "Speaking…",
             "Mic paused during reply (echo guard)",
         )
+        voice.cloudSttTranscribing -> Triple(
+            Color(0xFF8B5CF6),
+            "Transcribing…",
+            "AudioRecord stays open · uploading utterance",
+        )
+        voice.voskModelStatus == VoskModelStatus.DOWNLOADING && voice.continuousMode && !isCloudSttMode -> Triple(
+            Color(0xFF06B6D4),
+            "Model ${voice.voskDownloadProgress}%",
+            "One-time offline Vosk model download…",
+        )
+        voice.voskModelStatus == VoskModelStatus.UNPACKING && voice.continuousMode && !isCloudSttMode -> Triple(
+            Color(0xFF06B6D4),
+            "Unpacking…",
+            "Preparing offline voice model",
+        )
         isListeningVisual -> Triple(
             Color(0xFF06B6D4),
-            "Listening…",
-            voice.partialTranscript.takeIf { it.isNotBlank() }
-                ?: "Say a command, or \"stop\" anytime",
+            if (voice.cloudSttVadSpeaking) "Hearing speech…" else "Listening…",
+            when {
+                voice.partialTranscript.isNotBlank() -> voice.partialTranscript
+                isCloudSttMode && voice.voskAudioStreamOpen ->
+                    if (voice.cloudSttStopGuardActive) {
+                        "API Voice live · Zero chimes · Offline stop guard ON"
+                    } else {
+                        "API Voice live · Zero chimes · VAD active"
+                    }
+                voice.voskAudioStreamOpen ->
+                    "Live stream · Zero chimes · Say \"stop\" anytime"
+                else ->
+                    "Say a command, or \"stop\" anytime"
+            },
         )
         else -> Triple(
             Color(0xFF64748B),
             "Tap to Talk",
-            "Hands-free local control · Zero cloud keys",
+            when (voice.continuousEngineMode) {
+                ContinuousEngineMode.VOSK_STREAMING -> "Constant offline Vosk stream · Zero cloud keys"
+                ContinuousEngineMode.CLOUD_STT_API -> "Constant AudioRecord + Gemini STT (${voice.cloudSttModelId})"
+                ContinuousEngineMode.ANDROID_STT -> "Hands-free Android STT · Zero cloud keys"
+            },
         )
     }
 
@@ -704,6 +769,134 @@ private fun SkydiveHomeHeroCard(
                         color = if (snap.commandQueueCount > 0) palette.warnContent else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
+                }
+                // Compact Home Voice Engine quick chips: Local Vosk | API Voice (Android STT in Diagnostics)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (voice.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    modifier = Modifier.clickable {
+                        onContinuousEngineModeSelected(ContinuousEngineMode.VOSK_STREAMING)
+                    },
+                ) {
+                    Text(
+                        text = ContinuousEngineMode.VOSK_STREAMING.shortLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (voice.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isCloudSttMode) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    modifier = Modifier.clickable {
+                        onContinuousEngineModeSelected(ContinuousEngineMode.CLOUD_STT_API)
+                    },
+                ) {
+                    Text(
+                        text = ContinuousEngineMode.CLOUD_STT_API.shortLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isCloudSttMode) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+                if (isCloudSttMissingKey) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.warnContainer,
+                        modifier = Modifier.clickable(onClick = onOpenDiagnosticsForApiKey),
+                    ) {
+                        Text(
+                            text = "Add API key",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.warnContent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                } else if (isCloudSttMode && voice.voskAudioStreamOpen) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.okContainer,
+                    ) {
+                        Text(
+                            text = if (voice.cloudSttTranscribing) "Transcribing…" else "API Voice Live",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.okContent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                } else if (isVoskModelPending) {
+                    val (bg, fg, label) = when (voice.voskModelStatus) {
+                        VoskModelStatus.DOWNLOADING -> Triple(
+                            palette.warnContainer,
+                            palette.warnContent,
+                            "Model ${voice.voskDownloadProgress}%",
+                        )
+                        VoskModelStatus.UNPACKING -> Triple(
+                            palette.warnContainer,
+                            palette.warnContent,
+                            "Unpacking model…",
+                        )
+                        VoskModelStatus.ERROR -> Triple(
+                            palette.errorContainer,
+                            palette.errorContent,
+                            "Model error · Retry",
+                        )
+                        else -> Triple(
+                            palette.warnContainer,
+                            palette.warnContent,
+                            "Download model (~40 MB)",
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = bg,
+                        modifier = Modifier.clickable(
+                            enabled = voice.voskModelStatus != VoskModelStatus.DOWNLOADING &&
+                                voice.voskModelStatus != VoskModelStatus.UNPACKING,
+                            onClick = onDownloadVoskModel,
+                        ),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = fg,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                } else if (voice.voskAudioStreamOpen) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.okContainer,
+                    ) {
+                        Text(
+                            text = "Vosk Live",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.okContent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
                 }
                 FilterChip(
                     selected = uiState.orchestrator.speakReplies,
@@ -973,6 +1166,7 @@ private fun BrainProviderCard(
 @Composable
 private fun Phase7OrchestratorCard(
     state: Phase7OrchestratorUiState,
+    voiceState: com.skydive.mobileuse.audio.VoiceState,
     continuousVoiceMode: Boolean,
     sttSuppressedForTts: Boolean,
     pacingMs: Long,
@@ -981,6 +1175,11 @@ private fun Phase7OrchestratorCard(
     onVisionToggled: (Boolean) -> Unit,
     onSpeakToggled: (Boolean) -> Unit,
     onContinuousVoiceModeToggled: (Boolean) -> Unit,
+    onContinuousEngineModeSelected: (ContinuousEngineMode) -> Unit,
+    onCloudSttModelIdChanged: (String) -> Unit,
+    onVadSensitivitySelected: (VadSensitivity) -> Unit,
+    onOpenDiagnosticsForApiKey: () -> Unit,
+    onDownloadVoskModel: () -> Unit,
     onClearQueue: () -> Unit,
     onStartTask: () -> Unit,
     onStopTask: () -> Unit,
@@ -1064,14 +1263,124 @@ private fun Phase7OrchestratorCard(
             )
             BenchmarkToggleRow(
                 title = "Continuous voice mode",
-                subtitle = if (sttSuppressedForTts) {
-                    "STT paused (TTS echo guard) · auto-restarts after reply."
-                } else {
-                    "Hands-free auto-restart · queues commands FIFO · instant voice stop words."
+                subtitle = when {
+                    voiceState.voskFramesGatedForTts ->
+                        "AudioRecord open · frames gated while TTS speaks."
+                    sttSuppressedForTts ->
+                        "STT paused (TTS echo guard) · auto-restarts after reply."
+                    voiceState.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING ->
+                        "Single open 16 kHz AudioRecord + offline Vosk · zero chimes."
+                    voiceState.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API ->
+                        "Single open AudioRecord + RMS VAD + Gemini STT (${voiceState.cloudSttModelId}) · zero chimes."
+                    else ->
+                        "Android SpeechRecognizer fallback loop · queues commands FIFO."
                 },
                 checked = continuousVoiceMode,
                 onCheckedChange = onContinuousVoiceModeToggled,
             )
+
+            Text(
+                text = "Continuous Listening Engine",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val modes = ContinuousEngineMode.entries
+                modes.forEachIndexed { idx, mode ->
+                    SegmentedButton(
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                        selected = voiceState.continuousEngineMode == mode,
+                        onClick = { onContinuousEngineModeSelected(mode) },
+                        label = { Text(mode.label, maxLines = 1) },
+                    )
+                }
+            }
+            if (voiceState.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val modelLabel = when (voiceState.voskModelStatus) {
+                        VoskModelStatus.DOWNLOADING -> "Downloading ${voiceState.voskDownloadProgress}%"
+                        else -> voiceState.voskModelStatus.label
+                    }
+                    Text(
+                        text = "Model: $modelLabel · Stream: ${if (voiceState.voskAudioStreamOpen) "OPEN" else "CLOSED"} · TTS Gate: ${if (voiceState.voskFramesGatedForTts) "ON" else "OFF"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = onDownloadVoskModel,
+                        enabled = voiceState.voskModelStatus != VoskModelStatus.DOWNLOADING &&
+                            voiceState.voskModelStatus != VoskModelStatus.UNPACKING,
+                    ) {
+                        Text(if (voiceState.voskModelStatus == VoskModelStatus.READY) "Verify" else "Download")
+                    }
+                }
+                voiceState.voskModelError?.let { err ->
+                    DiagnosticBanner(
+                        text = "Vosk model error: $err",
+                        containerColor = palette.errorContainer,
+                        contentColor = palette.errorContent,
+                    )
+                }
+            }
+            if (voiceState.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API) {
+                OutlinedTextField(
+                    value = voiceState.cloudSttModelId,
+                    onValueChange = onCloudSttModelIdChanged,
+                    label = { Text("Gemini STT Model ID") },
+                    placeholder = { Text("gemini-3.5-flash-lite") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "VAD Sensitivity (RMS threshold · applies live)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    VadSensitivity.entries.forEach { preset ->
+                        FilterChip(
+                            selected = voiceState.vadSensitivity == preset,
+                            onClick = { onVadSensitivitySelected(preset) },
+                            label = { Text(preset.label) },
+                        )
+                    }
+                }
+                Text(
+                    text = "RMS: ${"%.0f".format(voiceState.cloudSttLastRms)} · Peak: ${"%.0f".format(voiceState.cloudSttPeakRms)} · Thr: ${"%.0f".format(voiceState.vadSensitivity.rmsThreshold)} · VAD: ${if (voiceState.cloudSttVadSpeaking) "SPEAKING" else "idle"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                )
+                Text(
+                    text = "Keystore: ${if (voiceState.cloudSttHasApiKey) "Ready" else "Missing"} · Stream: ${if (voiceState.voskAudioStreamOpen) "OPEN" else "CLOSED"} · Stop guard: ${if (voiceState.cloudSttStopGuardActive) "Vosk ON" else "Off"} · TTS Gate: ${if (voiceState.voskFramesGatedForTts) "ON" else "OFF"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!voiceState.cloudSttHasApiKey) {
+                    DiagnosticBanner(
+                        text = "Add API key in Diagnostics → Brain Provider or switch to Local Vosk.",
+                        containerColor = palette.warnContainer,
+                        contentColor = palette.warnContent,
+                    )
+                }
+                voiceState.cloudSttStatusNotice?.takeIf { voiceState.cloudSttHasApiKey }?.let { note ->
+                    DiagnosticBanner(
+                        text = note,
+                        containerColor = palette.warnContainer,
+                        contentColor = palette.warnContent,
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
