@@ -22,3 +22,11 @@ If either permission is missing when the tile is tapped, it opens Skydive to fin
 `QuickSettingsTileService` is a thin entry point into the existing runtime; `QuickSettingsVoiceEntryActivity` briefly brings the app into the foreground to satisfy Android's while-in-use microphone restrictions without opening the dashboard. `QuickSettingsVoiceService` supplies the microphone foreground-service lifetime and visible Stop notification while reusing the existing `AgentRuntimeHolder`, continuous-voice, command-routing, and emergency-stop behavior.
 
 The microphone permission and accessibility service must be configured before hands-free operation. Android OEMs may vary in how they present user-added tiles and foreground-service notifications, so the feature should be verified on supported Android versions and representative devices.
+
+## Manual verification
+
+- On Android 12 and Android 14 or later, add the tile, grant the required permissions, tap it, and confirm listening starts without displaying the dashboard.
+- Speak a simple, reversible command and confirm it follows the existing agent and safety flow.
+- Stop from the tile, the notification action, and a recognized voice stop phrase; verify the microphone and foreground notification stop.
+- Revoke microphone permission or disable Skydive Accessibility, then tap the tile and confirm it directs the user to setup instead of starting.
+- Deny notification permission on Android 13 or later and verify the tile still starts/stops, while documenting that notification-drawer visibility is restricted by Android.
