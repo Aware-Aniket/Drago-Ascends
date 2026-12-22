@@ -100,6 +100,7 @@ adb shell pm list packages --user 10 com.skydive.mobileuse  # package:com.skydiv
 1. Open **Skydive** and expand **Developer Diagnostics** to enable **Skydive Mobile Use** in Accessibility Settings and grant **RECORD_AUDIO** (and **POST_NOTIFICATIONS** if using MediaProjection capture).
 2. *(Optional)* To use a Cloud API provider instead of Local Ollama, tap the **`Local`** chip on **Skydive Home** (or open **Developer Diagnostics → Brain Provider**), select a preset (`Gemini`, `OpenRouter`, `OpenAI`, `Groq`), edit Base URL / Model ID as needed, paste your key, tap **Save Key** (stored in Android Keystore), and tap **Test API**.
 3. Tap the **Hero Voice Button** on **Skydive Home** (or the floating pill Mic button over any app) to start hands-free voice control. Switch quickly between **`Local Vosk`** (default offline streaming; one-time ~40 MB download) and **`API Voice`** (`CLOUD_STT_API` using your saved Gemini Keystore key) right on **Skydive Home**, or pick **`Android STT`** fallback and tune live VAD sensitivity inside **Developer Diagnostics**.
+4. *(Optional)* To start/stop listening without reopening the dashboard, grant microphone permission and enable **Skydive Mobile Use** accessibility, then add the **Skydive** tile from Android Quick Settings → **Edit**. It posts an ongoing notification with a Stop action while listening; see [Quick Settings voice tile](docs/quick-settings-voice-tile.md).
 
 ---
 
