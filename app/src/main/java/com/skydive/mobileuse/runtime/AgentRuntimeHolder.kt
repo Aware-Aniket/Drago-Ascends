@@ -19,6 +19,9 @@ import com.skydive.mobileuse.brain.BrainEvent
 import com.skydive.mobileuse.brain.BrainSessionConfig
 import com.skydive.mobileuse.brain.cloud.CloudOpenAiBrain
 import com.skydive.mobileuse.brain.laptop.LaptopOllamaBrain
+import com.skydive.mobileuse.brain.ondevice.LiteRtLmBrain
+import com.skydive.mobileuse.core.modelhub.ModelHubSnapshot
+import com.skydive.mobileuse.core.modelhub.OnDeviceModelManager
 import com.skydive.mobileuse.core.model.AgentAction
 import com.skydive.mobileuse.core.model.BrainProviderMode
 import com.skydive.mobileuse.core.model.CloudApiPreset
@@ -113,6 +116,9 @@ class AgentRuntimeHolder private constructor(context: Context) {
     val traceLogger = TraceLogger(File(appContext.filesDir, "traces"))
     val localBrain = LaptopOllamaBrain()
     val cloudBrain = CloudOpenAiBrain()
+    val modelManager = OnDeviceModelManager(appContext)
+    val liteRtLmBrain = LiteRtLmBrain(appContext)
+    val modelHubState: StateFlow<ModelHubSnapshot> get() = modelManager.state
 
     @Volatile
     private var activeBrainMode: BrainProviderMode = BrainProviderMode.LOCAL_OLLAMA
@@ -162,48 +168,67 @@ class AgentRuntimeHolder private constructor(context: Context) {
         brainPort = object : OrchestratorBrainPort {
             override val events: Flow<BrainEvent> = merge(
                 localBrain.events.filter { activeBrainMode == BrainProviderMode.LOCAL_OLLAMA },
+                liteRtLmBrain.events.filter { activeBrainMode == BrainProviderMode.ON_DEVICE_LITERTLM },
                 cloudBrain.events.filter { activeBrainMode == BrainProviderMode.CLOUD_API },
             )
 
             override suspend fun startSession(config: OrchestratorConfig) {
                 activeBrainMode = config.providerMode
-                if (config.providerMode == BrainProviderMode.CLOUD_API) {
-                    val key = apiKeyStore.readApiKey()
-                    cloudBrain.startSession(
-                        BrainSessionConfig(
-                            baseUrl = config.cloudBaseUrl,
-                            modelId = config.cloudModelId,
-                            visionModeEnabled = config.visionModeEnabled,
-                            sparseNodeThreshold = config.sparseNodeThreshold,
-                            apiKey = key,
-                        ),
-                    )
-                } else {
-                    localBrain.startSession(
-                        BrainSessionConfig(
-                            baseUrl = config.baseUrl,
-                            modelId = config.modelId,
-                            thinkEnabled = config.thinkEnabled,
-                            visionModeEnabled = config.visionModeEnabled,
-                            sparseNodeThreshold = config.sparseNodeThreshold,
-                        ),
-                    )
+                when (config.providerMode) {
+                    BrainProviderMode.CLOUD_API -> {
+                        val key = apiKeyStore.readApiKey()
+                        cloudBrain.startSession(
+                            BrainSessionConfig(
+                                baseUrl = config.cloudBaseUrl,
+                                modelId = config.cloudModelId,
+                                visionModeEnabled = config.visionModeEnabled,
+                                sparseNodeThreshold = config.sparseNodeThreshold,
+                                apiKey = key,
+                            ),
+                        )
+                    }
+                    BrainProviderMode.ON_DEVICE_LITERTLM -> {
+                        val selected = modelManager.getSelectedModelItem()
+                        val modelPath = config.onDeviceModelPath.ifBlank { selected?.localPath.orEmpty() }
+                        val visionAllowed = config.visionModeEnabled &&
+                            (config.onDeviceModelSupportsVision || selected?.entry?.supportsVision == true)
+                        liteRtLmBrain.startSession(
+                            BrainSessionConfig(
+                                baseUrl = modelPath,
+                                modelId = selected?.entry?.id ?: "on-device",
+                                thinkEnabled = config.thinkEnabled,
+                                visionModeEnabled = visionAllowed,
+                                sparseNodeThreshold = config.sparseNodeThreshold,
+                            ),
+                        )
+                    }
+                    BrainProviderMode.LOCAL_OLLAMA -> {
+                        localBrain.startSession(
+                            BrainSessionConfig(
+                                baseUrl = config.baseUrl,
+                                modelId = config.modelId,
+                                thinkEnabled = config.thinkEnabled,
+                                visionModeEnabled = config.visionModeEnabled,
+                                sparseNodeThreshold = config.sparseNodeThreshold,
+                            ),
+                        )
+                    }
                 }
             }
 
             override suspend fun runTurn(userText: String, observation: ScreenObservation) {
-                if (activeBrainMode == BrainProviderMode.CLOUD_API) {
-                    cloudBrain.runTurn(userText, observation)
-                } else {
-                    localBrain.runTurn(userText, observation)
+                when (activeBrainMode) {
+                    BrainProviderMode.CLOUD_API -> cloudBrain.runTurn(userText, observation)
+                    BrainProviderMode.ON_DEVICE_LITERTLM -> liteRtLmBrain.runTurn(userText, observation)
+                    BrainProviderMode.LOCAL_OLLAMA -> localBrain.runTurn(userText, observation)
                 }
             }
 
             override suspend fun stopSession() {
-                if (activeBrainMode == BrainProviderMode.CLOUD_API) {
-                    cloudBrain.stopSession()
-                } else {
-                    localBrain.stopSession()
+                when (activeBrainMode) {
+                    BrainProviderMode.CLOUD_API -> cloudBrain.stopSession()
+                    BrainProviderMode.ON_DEVICE_LITERTLM -> liteRtLmBrain.stopSession()
+                    BrainProviderMode.LOCAL_OLLAMA -> localBrain.stopSession()
                 }
             }
         },
@@ -360,12 +385,15 @@ class AgentRuntimeHolder private constructor(context: Context) {
 
     fun buildOrchestratorConfig(): OrchestratorConfig {
         val s = _settings.value
+        val selectedModel = modelManager.getSelectedModelItem()
         return OrchestratorConfig(
             providerMode = s.providerMode,
             baseUrl = s.localBaseUrl,
             modelId = s.localModelId,
             cloudBaseUrl = s.cloudBaseUrl,
             cloudModelId = s.cloudModelId,
+            onDeviceModelPath = selectedModel?.localPath.orEmpty(),
+            onDeviceModelSupportsVision = selectedModel?.entry?.supportsVision == true,
             pacingMs = s.pacing.delayMs,
             maxSteps = OrchestratorConfig.DEFAULT_MAX_STEPS,
             thinkEnabled = s.thinkEnabled,

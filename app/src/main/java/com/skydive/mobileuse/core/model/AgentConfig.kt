@@ -25,6 +25,7 @@ enum class BrainProviderMode(
     val chipLabel: String,
 ) {
     LOCAL_OLLAMA("Local Ollama", "Local"),
+    ON_DEVICE_LITERTLM("On-Device Model", "Device"),
     CLOUD_API("Cloud API", "API"),
 }
 
