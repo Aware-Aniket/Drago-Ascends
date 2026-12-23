@@ -1,8 +1,11 @@
 package com.skydive.mobileuse
 
+import com.skydive.mobileuse.overlay.DockEdge
+import com.skydive.mobileuse.overlay.HandleReleaseAction
 import com.skydive.mobileuse.overlay.OverlayGeometry
 import com.skydive.mobileuse.overlay.OverlaySnapshotState
 import com.skydive.mobileuse.overlay.OverlayVisualState
+import com.skydive.mobileuse.overlay.PillDockMode
 import com.skydive.mobileuse.overlay.PillOffset
 import com.skydive.mobileuse.overlay.SafeInsetsPx
 import kotlin.math.abs
@@ -54,6 +57,105 @@ class OverlayGeometryTest {
     }
 
     @Test
+    fun computeDockedXAndYRespectSafeInsetsAndVerticalFraction() {
+        val insets = SafeInsetsPx(left = 20, top = 100, right = 30, bottom = 80)
+        assertEquals(20, OverlayGeometry.computeDockedX(DockEdge.LEFT, viewWidthPx = 42, screenWidthPx = 1220, safeInsets = insets))
+        assertEquals(1220 - 42 - 30, OverlayGeometry.computeDockedX(DockEdge.RIGHT, viewWidthPx = 42, screenWidthPx = 1220, safeInsets = insets))
+
+        val defaultY = OverlayGeometry.computeDefaultDockedY(
+            viewHeightPx = 180,
+            screenHeightPx = 2700,
+            safeInsets = insets,
+            verticalFraction = 0.5f,
+        )
+        // Usable = 2700 - 100 - 80 = 2520, midpoint = 100 + 1260 = 1360, top = 1360 - 90 = 1270
+        assertEquals(1270, defaultY)
+    }
+
+    @Test
+    fun alignTopYToCenterKeepsVerticalCenterAndClampsToBounds() {
+        val insets = SafeInsetsPx(top = 100, bottom = 100)
+        // Handle at top=500, height=180 => center=590; expanded height=120 => top=530
+        assertEquals(
+            530,
+            OverlayGeometry.alignTopYToCenter(
+                previousTopY = 500,
+                previousHeightPx = 180,
+                newHeightPx = 120,
+                screenHeightPx = 2400,
+                safeInsets = insets,
+            ),
+        )
+        // Near top edge clamps safely
+        assertEquals(
+            100,
+            OverlayGeometry.alignTopYToCenter(
+                previousTopY = 100,
+                previousHeightPx = 60,
+                newHeightPx = 180,
+                screenHeightPx = 2400,
+                safeInsets = insets,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveHandleReleaseActionHandlesExpandSwitchAndStay() {
+        assertEquals(
+            HandleReleaseAction.EXPAND,
+            OverlayGeometry.resolveHandleReleaseAction(
+                startEdge = DockEdge.RIGHT,
+                totalDx = -120f,
+                totalDy = 10f,
+                releaseCenterX = 1060f,
+                screenWidthPx = 1220,
+                expandSwipeThresholdPx = 80f,
+            ),
+        )
+        assertEquals(
+            HandleReleaseAction.SWITCH_EDGE,
+            OverlayGeometry.resolveHandleReleaseAction(
+                startEdge = DockEdge.RIGHT,
+                totalDx = -700f,
+                totalDy = 20f,
+                releaseCenterX = 480f,
+                screenWidthPx = 1220,
+                expandSwipeThresholdPx = 80f,
+            ),
+        )
+        assertEquals(
+            HandleReleaseAction.STAY_DOCKED,
+            OverlayGeometry.resolveHandleReleaseAction(
+                startEdge = DockEdge.RIGHT,
+                totalDx = -40f,
+                totalDy = 250f,
+                releaseCenterX = 1160f,
+                screenWidthPx = 1220,
+                expandSwipeThresholdPx = 80f,
+            ),
+        )
+        assertEquals(
+            HandleReleaseAction.EXPAND,
+            OverlayGeometry.resolveHandleReleaseAction(
+                startEdge = DockEdge.LEFT,
+                totalDx = 120f,
+                totalDy = 10f,
+                releaseCenterX = 150f,
+                screenWidthPx = 1220,
+                expandSwipeThresholdPx = 80f,
+            ),
+        )
+    }
+
+    @Test
+    fun isOutwardCollapseSwipeMatchesDockedEdge() {
+        assertTrue(OverlayGeometry.isOutwardCollapseSwipe(DockEdge.RIGHT, dx = 110f, dy = 12f, thresholdPx = 80f))
+        assertFalse(OverlayGeometry.isOutwardCollapseSwipe(DockEdge.RIGHT, dx = -110f, dy = 12f, thresholdPx = 80f))
+        assertTrue(OverlayGeometry.isOutwardCollapseSwipe(DockEdge.LEFT, dx = -110f, dy = 12f, thresholdPx = 80f))
+        assertFalse(OverlayGeometry.isOutwardCollapseSwipe(DockEdge.LEFT, dx = -110f, dy = 120f, thresholdPx = 80f))
+    }
+
+    @Test
     fun shouldStartDragRespectsTouchSlop() {
         assertFalse(OverlayGeometry.shouldStartDrag(0f, 0f, 16f))
         assertFalse(OverlayGeometry.shouldStartDrag(10f, 10f, 16f)) // hypot = ~14.14 < 16
@@ -99,9 +201,11 @@ class OverlayGeometryTest {
     }
 
     @Test
-    fun overlaySnapshotStateDefaultsMicUnmutedWithZeroTapCount() {
+    fun overlaySnapshotStateDefaultsToCollapsedRightEdgeAndMicUnmuted() {
         val state = OverlaySnapshotState()
         assertFalse(state.micMuted)
         assertEquals(0, state.micTapCount)
+        assertEquals(DockEdge.RIGHT, state.dockEdge)
+        assertEquals(PillDockMode.COLLAPSED, state.dockMode)
     }
 }
