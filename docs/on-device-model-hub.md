@@ -9,6 +9,14 @@
 - Make adding new models (including **sub-1B / million-parameter agentic models** such as `FunctionGemma 270M` or `Qwen3 0.6B`, as well as multimodal `Gemma 4 E2B`/`E4B`) a **JSON-only change** with zero UI rewrites.
 - Preserve every safety invariant: **`automaticToolCalling = false`**, untrusted UI data wrapped via `PromptSanitizer`, and all proposed tool calls routed through `SafetyGateEngine`.
 
+## Concept UI Mockups
+
+> *Note: The images below are **AI-generated concept UI mockups** illustrating the download menu design and feasibility — they are **not** screenshots captured from a physical Android device (on-device testing is pending upstream issue #4).*
+
+| Download Catalog & Progress | Installed Models, RAM Warning & Extensible Catalog |
+| --- | --- |
+| ![On-Device Model Hub download menu concept mockup](assets/model-hub-download-mockup.jpg) | ![On-Device Model Hub ready state and custom catalog concept mockup](assets/model-hub-ready-mockup.jpg) |
+
 ## Architecture
 
 | File | Responsibility |
