@@ -8,7 +8,6 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import com.skydive.mobileuse.core.model.GlobalActionType
-import com.skydive.mobileuse.overlay.CursorSpeed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -41,22 +40,13 @@ class GestureExecutor(
     private val displayBoundsProvider: () -> DisplayBounds,
     private val targetLookup: (Int) -> CapturedNodeTarget?,
     private val clockMs: () -> Long = { SystemClock.uptimeMillis() },
-    private val onBeforeGestureCursor: (suspend (startNormX: Float, startNormY: Float, endNormX: Float, endNormY: Float, durationMs: Long) -> Unit)? = null,
-    private val cursorDurationProvider: () -> Long = { CursorSpeed.DEFAULT.durationMs },
     private val onDispatchWindowChanged: ((startMs: Long, endMs: Long, inFlight: Boolean) -> Unit)? = null,
 ) {
     private val gestureMutex = Mutex()
 
-    @Volatile
-    private var lastTouchNormX: Float = 500f
-
-    @Volatile
-    private var lastTouchNormY: Float = 500f
-
     /**
      * Taps a previously pruned node by [nodeId].
-     * Glides the Bezier ghost cursor to the node center first, then attempts live-node
-     * `ACTION_CLICK` (checking up to 2 clickable ancestors) with `dispatchGesture` fallback.
+     * Attempts live-node `ACTION_CLICK` (checking up to 2 clickable ancestors) with `dispatchGesture` fallback.
      */
     suspend fun tapNode(nodeId: Int): GestureResult = gestureMutex.withLock {
         val target = targetLookup(nodeId)
@@ -64,10 +54,6 @@ class GestureExecutor(
                 method = METHOD_TAP_NODE,
                 reason = "Node id=$nodeId not found in latest pruned tree snapshot.",
             )
-
-        val normCenterX = ((target.normalizedBounds.left + target.normalizedBounds.right) / 2f).coerceIn(0f, 1000f)
-        val normCenterY = ((target.normalizedBounds.top + target.normalizedBounds.bottom) / 2f).coerceIn(0f, 1000f)
-        glideCursorTo(normCenterX, normCenterY)
 
         val actionClickResult = withDispatchWindow { tryPerformActionClick(target) }
         if (actionClickResult != null) {
@@ -95,7 +81,7 @@ class GestureExecutor(
 
     /**
      * Dispatches a tap at normalized (0..1000) screen coordinates.
-     * Rejects out-of-range coordinates (< 0 or > 1000, NaN, Infinity) before gliding or dispatching.
+     * Rejects out-of-range coordinates (< 0 or > 1000, NaN, Infinity) before dispatching.
      */
     suspend fun tapNormalizedXY(
         normX: Float,
@@ -113,7 +99,6 @@ class GestureExecutor(
                 reason = "Display bounds unavailable (${display.widthPx}x${display.heightPx}).",
             )
         }
-        glideCursorTo(normX, normY)
         val px = CoordinateMapper.denormalizeX(normX, display.widthPx)
         val py = CoordinateMapper.denormalizeY(normY, display.heightPx)
         val safeDuration = durationMs.coerceIn(20L, 500L)
@@ -204,7 +189,7 @@ class GestureExecutor(
 
     /**
      * Dispatches a swipe between normalized (0..1000) endpoints.
-     * Rejects out-of-range endpoints (< 0 or > 1000, NaN, Infinity) before gliding or dispatching.
+     * Rejects out-of-range endpoints (< 0 or > 1000, NaN, Infinity) before dispatching.
      */
     suspend fun swipeNormalized(
         startX: Float,
@@ -224,9 +209,6 @@ class GestureExecutor(
                 reason = "Display bounds unavailable (${display.widthPx}x${display.heightPx}).",
             )
         }
-        glideCursorTo(startX, startY)
-        lastTouchNormX = endX
-        lastTouchNormY = endY
         val sx = CoordinateMapper.denormalizeX(startX, display.widthPx)
         val sy = CoordinateMapper.denormalizeY(startY, display.heightPx)
         val ex = CoordinateMapper.denormalizeX(endX, display.widthPx)
@@ -377,17 +359,6 @@ class GestureExecutor(
             .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
             .build()
         return dispatchGestureAwait(gesture, durationMs, METHOD_DISPATCH_GESTURE)
-    }
-
-    private suspend fun glideCursorTo(targetNormX: Float, targetNormY: Float) {
-        val fromX = lastTouchNormX
-        val fromY = lastTouchNormY
-        val cursorHook = onBeforeGestureCursor
-        if (cursorHook != null) {
-            cursorHook(fromX, fromY, targetNormX, targetNormY, cursorDurationProvider())
-        }
-        lastTouchNormX = targetNormX
-        lastTouchNormY = targetNormY
     }
 
     private inline fun <T> withDispatchWindow(block: () -> T): T {

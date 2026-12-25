@@ -86,7 +86,6 @@ import com.skydive.mobileuse.core.model.GesturePacing
 import com.skydive.mobileuse.core.model.ServerConfig
 import com.skydive.mobileuse.core.network.OllamaPingResult
 import com.skydive.mobileuse.orchestrator.OrchestratorState
-import com.skydive.mobileuse.overlay.CursorSpeed
 import com.skydive.mobileuse.overlay.OverlayVisualState
 import com.skydive.mobileuse.runtime.ActivityEntry
 import com.skydive.mobileuse.ui.theme.LocalStatusPalette
@@ -110,7 +109,6 @@ fun DashboardScreen(
     onClearCloudApiKey: () -> Unit,
     onTestCloudApi: (String) -> Unit,
     onPacingSelected: (GesturePacing) -> Unit,
-    onCursorSpeedSelected: (CursorSpeed) -> Unit,
     onDumpPrunedTree: () -> Unit,
     onSelfTapTargetClicked: () -> Unit,
     onTestSelfTap: () -> Unit,
@@ -376,8 +374,6 @@ fun DashboardScreen(
                     GesturePacingCard(
                         selectedPacing = uiState.pacing,
                         onPacingSelected = onPacingSelected,
-                        selectedCursorSpeed = uiState.cursorSpeed,
-                        onCursorSpeedSelected = onCursorSpeedSelected,
                     )
                 }
             }
@@ -478,7 +474,7 @@ private fun SkydiveHomeHeroCard(
         snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> Triple(
             Color(0xFFF59E0B),
             "You have control",
-            "Paused after physical touch",
+            "Stopped — you have control",
         )
         snap.state == OrchestratorState.AWAITING_CONFIRMATION -> Triple(
             Color(0xFFF59E0B),
@@ -3003,8 +2999,6 @@ private fun PingResultBanner(result: OllamaPingResult) {
 private fun GesturePacingCard(
     selectedPacing: GesturePacing,
     onPacingSelected: (GesturePacing) -> Unit,
-    selectedCursorSpeed: CursorSpeed,
-    onCursorSpeedSelected: (CursorSpeed) -> Unit,
 ) {
     val options = GesturePacing.entries
 
@@ -3038,33 +3032,6 @@ private fun GesturePacingCard(
             Text(
                 text = selectedPacing.description,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Text(
-                text = "Ghost Cursor Speed (${selectedCursorSpeed.durationMs} ms)",
-                style = MaterialTheme.typography.titleSmall,
-            )
-
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val speeds = CursorSpeed.entries
-                speeds.forEachIndexed { index, speed ->
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = speeds.size),
-                        onClick = { onCursorSpeedSelected(speed) },
-                        selected = speed == selectedCursorSpeed,
-                        label = {
-                            Text(
-                                text = speed.label,
-                                maxLines = 1,
-                            )
-                        },
-                    )
-                }
-            }
-            Text(
-                text = "Glides a translucent curve before every tap/swipe (${selectedCursorSpeed.durationMs} ms).",
-                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

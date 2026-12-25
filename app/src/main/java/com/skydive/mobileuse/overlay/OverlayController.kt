@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
@@ -183,55 +182,6 @@ class OverlayController(
             annotationCanvas?.showTapRipple(normX, normY, colorArgb, durationMs)
             updateLastEvent("showTapRipple($normX, $normY)")
             Log.d(TAG, "Overlay showTapRipple norm=($normX,$normY)")
-        }
-    }
-
-    suspend fun animateGhostCursor(
-        startNormX: Float,
-        startNormY: Float,
-        endNormX: Float,
-        endNormY: Float,
-        durationMs: Long,
-    ) {
-        val safeDuration = durationMs.coerceIn(20L, 1000L)
-        try {
-            withTimeoutOrNull(safeDuration + 250L) {
-                suspendCancellableCoroutine<Unit> { cont ->
-                    runOnMain {
-                        if (!cont.isActive) return@runOnMain
-                        if (!ensureAttachedInternal()) {
-                            if (cont.isActive) cont.resume(Unit)
-                            return@runOnMain
-                        }
-                        val canvas = annotationCanvas
-                        if (canvas == null) {
-                            if (cont.isActive) cont.resume(Unit)
-                            return@runOnMain
-                        }
-                        canvas.animateGhostCursor(
-                            startNormX = startNormX,
-                            startNormY = startNormY,
-                            endNormX = endNormX,
-                            endNormY = endNormY,
-                            durationMs = safeDuration,
-                            onBoundsUpdated = { rect ->
-                                cursorExclusionRect = rect
-                                publishCombinedExclusionRects()
-                            },
-                            onComplete = {
-                                if (cont.isActive) cont.resume(Unit)
-                            },
-                        )
-                    }
-                    cont.invokeOnCancellation {
-                        cursorExclusionRect = null
-                        publishCombinedExclusionRects()
-                    }
-                }
-            }
-        } finally {
-            cursorExclusionRect = null
-            publishCombinedExclusionRects()
         }
     }
 
@@ -872,8 +822,6 @@ class OverlayController(
         }
         annotationCanvas = null
         annotationParams = null
-        pillExclusionRect = null
-        cursorExclusionRect = null
         _exclusionRects.value = emptyList()
     }
 
@@ -886,20 +834,14 @@ class OverlayController(
         screenHeightPx: Int,
     ) {
         if (screenWidthPx <= 0 || screenHeightPx <= 0 || widthPx <= 0 || heightPx <= 0) {
-            pillExclusionRect = null
-            publishCombinedExclusionRects()
+            _exclusionRects.value = emptyList()
             return
         }
         val left = (xPx.toFloat() / screenWidthPx.toFloat() * 1000f).coerceIn(0f, 1000f)
         val top = (yPx.toFloat() / screenHeightPx.toFloat() * 1000f).coerceIn(0f, 1000f)
         val right = ((xPx + widthPx).toFloat() / screenWidthPx.toFloat() * 1000f).coerceIn(left, 1000f)
         val bottom = ((yPx + heightPx).toFloat() / screenHeightPx.toFloat() * 1000f).coerceIn(top, 1000f)
-        pillExclusionRect = NormalizedRect(left, top, right, bottom)
-        publishCombinedExclusionRects()
-    }
-
-    private fun publishCombinedExclusionRects() {
-        _exclusionRects.value = listOfNotNull(pillExclusionRect, cursorExclusionRect)
+        _exclusionRects.value = listOf(NormalizedRect(left, top, right, bottom))
     }
 
     private fun updateLastEvent(message: String) {
@@ -923,12 +865,6 @@ class OverlayController(
         private const val SWIPE_THRESHOLD_DP = 28
         const val EXTRA_OPEN_TEXT_COMMAND_SHEET = "com.skydive.mobileuse.EXTRA_OPEN_TEXT_COMMAND_SHEET"
         const val EXTRA_START_VOICE_COMMAND = "com.skydive.mobileuse.EXTRA_START_VOICE_COMMAND"
-
-        @Volatile
-        private var pillExclusionRect: NormalizedRect? = null
-
-        @Volatile
-        private var cursorExclusionRect: NormalizedRect? = null
 
         private val _exclusionRects = MutableStateFlow<List<NormalizedRect>>(emptyList())
         val exclusionRects: StateFlow<List<NormalizedRect>> = _exclusionRects.asStateFlow()

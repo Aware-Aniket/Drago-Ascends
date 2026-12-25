@@ -51,13 +51,6 @@ class MobileUseAccessibilityService : AccessibilityService() {
             service = this,
             displayBoundsProvider = ::getDisplayBounds,
             targetLookup = { nodeId -> latestNodeTargets[nodeId] },
-            onBeforeGestureCursor = { sx, sy, ex, ey, durationMs ->
-                overlayController.animateGhostCursor(sx, sy, ex, ey, durationMs)
-            },
-            cursorDurationProvider = {
-                AgentRuntimeHolder.peek()?.settings?.value?.cursorSpeed?.durationMs
-                    ?: com.skydive.mobileuse.overlay.CursorSpeed.DEFAULT.durationMs
-            },
             onDispatchWindowChanged = { startMs, endMs, inFlight ->
                 touchOverrideDetector.recordDispatchWindow(startMs, endMs, inFlight)
             },

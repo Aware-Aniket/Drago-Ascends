@@ -35,7 +35,6 @@ import com.skydive.mobileuse.core.network.OllamaHealthClient
 import com.skydive.mobileuse.core.network.OllamaPingResult
 import com.skydive.mobileuse.overlay.CaptionPosition
 import com.skydive.mobileuse.overlay.OverlaySnapshotState
-import com.skydive.mobileuse.overlay.CursorSpeed
 import com.skydive.mobileuse.overlay.OverlayVisualState
 import com.skydive.mobileuse.runtime.AgentRuntimeHolder
 import com.skydive.mobileuse.safety.GateExecutionResult
@@ -116,7 +115,6 @@ class DashboardViewModel(
                         cloudModelId = s.cloudModelId,
                         hasApiKey = s.hasApiKey,
                         pacing = s.pacing,
-                        cursorSpeed = s.cursorSpeed,
                         orchestrator = current.orchestrator.copy(
                             thinkEnabled = s.thinkEnabled,
                             visionModeEnabled = s.visionModeEnabled,
@@ -222,7 +220,6 @@ class DashboardViewModel(
             cloudModelId = s.cloudModelId,
             hasApiKey = s.hasApiKey,
             pacing = s.pacing,
-            cursorSpeed = s.cursorSpeed,
             diagnostic = Phase1DiagnosticState(
                 serviceBound = MobileUseAccessibilityService.isConnected.value,
             ),
@@ -356,10 +353,6 @@ class DashboardViewModel(
 
     fun onPacingSelected(pacing: GesturePacing) {
         runtime.setPacing(pacing)
-    }
-
-    fun onCursorSpeedSelected(speed: CursorSpeed) {
-        runtime.setCursorSpeed(speed)
     }
 
     fun pingLaptopOllama() {

@@ -117,7 +117,6 @@ class MainActivity : ComponentActivity() {
                     onClearCloudApiKey = viewModel::clearCloudApiKey,
                     onTestCloudApi = viewModel::testCloudApiConnection,
                     onPacingSelected = viewModel::onPacingSelected,
-                    onCursorSpeedSelected = viewModel::onCursorSpeedSelected,
                     onDumpPrunedTree = viewModel::triggerDumpPrunedTreeWithDelay,
                     onSelfTapTargetClicked = viewModel::onSelfTapTargetClicked,
                     onTestSelfTap = viewModel::triggerTestSelfTap,
