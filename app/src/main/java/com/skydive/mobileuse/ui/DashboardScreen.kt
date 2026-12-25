@@ -2292,7 +2292,7 @@ private fun Phase2OverlayLabCard(
             }
 
             Text(
-                text = "Two trusted TYPE_ACCESSIBILITY_OVERLAY windows: non-touchable AnnotationCanvasView + draggable FLAG_NOT_FOCUSABLE ControlPillView (tap mic = Speak/Steer · long-press = Mute).",
+                text = "Two trusted TYPE_ACCESSIBILITY_OVERLAY windows: non-touchable AnnotationCanvasView + edge-docked FLAG_NOT_FOCUSABLE ControlPillView (tap/swipe handle = Expand · long-press handle = STOP · drag = Move/Switch edge).",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

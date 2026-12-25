@@ -40,9 +40,27 @@ data class ArrowHeadPoints(
     val rightY: Float,
 )
 
+enum class DockEdge {
+    LEFT,
+    RIGHT,
+}
+
+enum class PillDockMode {
+    COLLAPSED,
+    EXPANDED,
+}
+
+enum class HandleReleaseAction {
+    STAY_DOCKED,
+    EXPAND,
+    SWITCH_EDGE,
+}
+
 data class OverlaySnapshotState(
     val isAttached: Boolean = false,
     val visualState: OverlayVisualState = OverlayVisualState.IDLE,
+    val dockEdge: DockEdge = DockEdge.RIGHT,
+    val dockMode: PillDockMode = PillDockMode.COLLAPSED,
     val micMuted: Boolean = false,
     val micTapCount: Int = 0,
     val stopCount: Int = 0,

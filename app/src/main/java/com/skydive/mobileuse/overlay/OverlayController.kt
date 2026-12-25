@@ -30,7 +30,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 /**
  * Owns the dual trusted TYPE_ACCESSIBILITY_OVERLAY windows for [AccessibilityService]:
  *  - Window 1: Full-screen transparent non-touchable, non-focusable [AnnotationCanvasView].
- *  - Window 2: Compact draggable [ControlPillView] with FLAG_NOT_FOCUSABLE.
+ *  - Window 2: Edge-docked collapsible [ControlPillView] with FLAG_NOT_FOCUSABLE.
  *
  * All WindowManager and View mutations are marshaled safely onto the main thread.
  */
@@ -51,7 +51,14 @@ class OverlayController(
 
     private var dragOriginX = 0
     private var dragOriginY = 0
-    private var savedPillOffset: PillOffset? = null
+    private var dragStartEdge: DockEdge = DockEdge.RIGHT
+    private var dockEdge: DockEdge = DockEdge.RIGHT
+    private var dockMode: PillDockMode = PillDockMode.COLLAPSED
+    private var savedDockedY: Int? = null
+
+    private val autoCollapseRunnable = Runnable {
+        setDockStateInternal(dockEdge, PillDockMode.COLLAPSED, reason = "Auto-collapsed to edge")
+    }
 
     private val _state = MutableStateFlow(OverlaySnapshotState())
     val state: StateFlow<OverlaySnapshotState> = _state.asStateFlow()
@@ -71,6 +78,7 @@ class OverlayController(
 
     fun hideOverlays() {
         runOnMain {
+            cancelAutoCollapse()
             detachWindowsInternal()
             _state.update {
                 it.copy(
@@ -83,7 +91,21 @@ class OverlayController(
         }
     }
 
+    fun expandPill() {
+        runOnMain {
+            setDockStateInternal(dockEdge, PillDockMode.EXPANDED, reason = "Expanded controls")
+            scheduleAutoCollapse()
+        }
+    }
+
+    fun collapsePill() {
+        runOnMain {
+            setDockStateInternal(dockEdge, PillDockMode.COLLAPSED, reason = "Tucked to edge")
+        }
+    }
+
     fun destroy() {
+        cancelAutoCollapse()
         controllerScope.cancel()
         hideOverlays()
     }
@@ -92,13 +114,21 @@ class OverlayController(
         runOnMain {
             val pill = controlPill ?: return@runOnMain
             val params = pillParams ?: return@runOnMain
-            val clamped = clampPillToCurrentDisplay(pill, params.x, params.y)
-            params.x = clamped.x
-            params.y = clamped.y
-            savedPillOffset = clamped
+            val (screenW, screenH, safeInsets) = readPillDisplayMetricsAndInsets()
+            val (pillW, pillH) = measurePillSize(pill)
+            val targetX = OverlayGeometry.computeDockedX(dockEdge, pillW, screenW, safeInsets)
+            val targetY = OverlayGeometry.clampDockedY(
+                y = savedDockedY ?: params.y,
+                viewHeightPx = pillH,
+                screenHeightPx = screenH,
+                safeInsets = safeInsets,
+            )
+            params.x = targetX
+            params.y = targetY
+            savedDockedY = targetY
             try {
                 windowManager.updateViewLayout(pill, params)
-                Log.d(TAG, "Overlay pill re-clamped after config change to (${clamped.x}, ${clamped.y})")
+                Log.d(TAG, "Overlay pill re-docked after config change ($dockEdge $dockMode at $targetX,$targetY)")
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to update pill layout on config change: ${e.message}")
             }
@@ -200,6 +230,11 @@ class OverlayController(
                 )
             }
             controlPill?.renderState(newState, _state.value.micMuted)
+            if (dockMode == PillDockMode.EXPANDED &&
+                (newState == OverlayVisualState.THINKING || newState == OverlayVisualState.ACTING)
+            ) {
+                setDockStateInternal(dockEdge, PillDockMode.COLLAPSED, reason = "Auto-tucked during ${newState.shortLabel}")
+            }
             Log.d(TAG, "Overlay visualState=${newState.name}")
         }
     }
@@ -359,23 +394,52 @@ class OverlayController(
             onMicLongClick = ::toggleMicMuted,
             onTextCommandClick = ::handleTextCommandClick,
             onStopClick = ::handleStopClick,
-            onDragStart = {
+            onExpandClick = {
+                setDockStateInternal(dockEdge, PillDockMode.EXPANDED, reason = "Expanded controls")
+                scheduleAutoCollapse()
+            },
+            onCollapseClick = {
+                setDockStateInternal(dockEdge, PillDockMode.COLLAPSED, reason = "Tucked to edge")
+            },
+            onHandleLongPressStop = {
+                handleStopClickInternal("Edge handle long-press")
+            },
+            onUserInteraction = {
+                if (dockMode == PillDockMode.EXPANDED) {
+                    scheduleAutoCollapse()
+                }
+            },
+            onDragStart = { _, _ ->
+                cancelAutoCollapse()
                 val params = pillParams ?: return@ControlPillView
                 dragOriginX = params.x
                 dragOriginY = params.y
+                dragStartEdge = dockEdge
             },
-            onDragMove = { dx, dy ->
+            onDragMove = { dx, dy, _, _ ->
                 val activePill = controlPill ?: return@ControlPillView
                 val params = pillParams ?: return@ControlPillView
-                val clamped = clampPillToCurrentDisplay(
-                    activePill,
-                    dragOriginX + dx.toInt(),
-                    dragOriginY + dy.toInt(),
+                val (screenW, screenH, safeInsets) = readPillDisplayMetricsAndInsets()
+                val (pillW, pillH) = measurePillSize(activePill)
+                val targetX = if (dockMode == PillDockMode.COLLAPSED) {
+                    dragOriginX + dx.toInt()
+                } else {
+                    // While expanded, keep docked flush vertically so users can slide it up/down easily.
+                    OverlayGeometry.computeDockedX(dockEdge, pillW, screenW, safeInsets)
+                }
+                val clamped = OverlayGeometry.clampPillPosition(
+                    x = targetX,
+                    y = dragOriginY + dy.toInt(),
+                    pillWidthPx = pillW,
+                    pillHeightPx = pillH,
+                    screenWidthPx = screenW,
+                    screenHeightPx = screenH,
+                    safeInsets = safeInsets,
                 )
                 if (params.x != clamped.x || params.y != clamped.y) {
                     params.x = clamped.x
                     params.y = clamped.y
-                    savedPillOffset = clamped
+                    savedDockedY = clamped.y
                     try {
                         windowManager.updateViewLayout(activePill, params)
                     } catch (e: Exception) {
@@ -383,13 +447,12 @@ class OverlayController(
                     }
                 }
             },
+            onDragEnd = { dx, dy, _, _, fromExpanded ->
+                handleDragEnd(dx, dy, fromExpanded)
+            },
         )
+        pill.setDockState(dockEdge, dockMode)
         pill.renderState(_state.value.visualState, _state.value.micMuted)
-        pill.measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-
         val initialOffset = computeInitialPillOffset(pill)
         val pParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -414,17 +477,22 @@ class OverlayController(
             windowManager.addView(pill, pParams)
             controlPill = pill
             pillParams = pParams
-            savedPillOffset = initialOffset
+            savedDockedY = initialOffset.y
 
             _state.update {
                 it.copy(
                     isAttached = true,
-                    lastEvent = "Overlays attached",
+                    dockEdge = dockEdge,
+                    dockMode = dockMode,
+                    lastEvent = "Overlays attached ($dockEdge $dockMode)",
                 )
+            }
+            if (dockMode == PillDockMode.EXPANDED) {
+                scheduleAutoCollapse()
             }
             Log.d(
                 TAG,
-                "Dual TYPE_ACCESSIBILITY_OVERLAY attached (pill at ${initialOffset.x},${initialOffset.y})",
+                "Dual TYPE_ACCESSIBILITY_OVERLAY attached ($dockEdge $dockMode at ${initialOffset.x},${initialOffset.y})",
             )
             true
         } catch (e: Exception) {
@@ -438,6 +506,129 @@ class OverlayController(
             }
             false
         }
+    }
+
+    private fun handleDragEnd(dx: Float, dy: Float, fromExpanded: Boolean) {
+        val pill = controlPill ?: return
+        val params = pillParams ?: return
+        val (screenW, screenH, safeInsets) = readPillDisplayMetricsAndInsets()
+        val (pillW, pillH) = measurePillSize(pill)
+        val swipeThresholdPx = dp(SWIPE_THRESHOLD_DP).toFloat()
+
+        if (fromExpanded) {
+            if (OverlayGeometry.isOutwardCollapseSwipe(dockEdge, dx, dy, swipeThresholdPx)) {
+                setDockStateInternal(dockEdge, PillDockMode.COLLAPSED, reason = "Swiped to edge")
+                return
+            }
+            val targetX = OverlayGeometry.computeDockedX(dockEdge, pillW, screenW, safeInsets)
+            val targetY = OverlayGeometry.clampDockedY(params.y, pillH, screenH, safeInsets)
+            params.x = targetX
+            params.y = targetY
+            savedDockedY = targetY
+            try {
+                windowManager.updateViewLayout(pill, params)
+            } catch (e: Exception) {
+                Log.w(TAG, "updateViewLayout after expanded drag failed: ${e.message}")
+            }
+            scheduleAutoCollapse()
+            return
+        }
+
+        val releaseCenterX = params.x + (pillW / 2f)
+        when (
+            OverlayGeometry.resolveHandleReleaseAction(
+                startEdge = dragStartEdge,
+                totalDx = dx,
+                totalDy = dy,
+                releaseCenterX = releaseCenterX,
+                screenWidthPx = screenW,
+                expandSwipeThresholdPx = swipeThresholdPx,
+            )
+        ) {
+            HandleReleaseAction.SWITCH_EDGE -> {
+                val targetEdge = if (dragStartEdge == DockEdge.LEFT) DockEdge.RIGHT else DockEdge.LEFT
+                setDockStateInternal(targetEdge, PillDockMode.COLLAPSED, reason = "Docked to $targetEdge edge")
+            }
+            HandleReleaseAction.EXPAND -> {
+                setDockStateInternal(dragStartEdge, PillDockMode.EXPANDED, reason = "Swiped open controls")
+                scheduleAutoCollapse()
+            }
+            HandleReleaseAction.STAY_DOCKED -> {
+                val targetX = OverlayGeometry.computeDockedX(dragStartEdge, pillW, screenW, safeInsets)
+                val targetY = OverlayGeometry.clampDockedY(params.y, pillH, screenH, safeInsets)
+                params.x = targetX
+                params.y = targetY
+                savedDockedY = targetY
+                try {
+                    windowManager.updateViewLayout(pill, params)
+                } catch (e: Exception) {
+                    Log.w(TAG, "updateViewLayout after handle drag failed: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun setDockStateInternal(
+        targetEdge: DockEdge,
+        targetMode: PillDockMode,
+        reason: String,
+    ) {
+        val edgeChanged = dockEdge != targetEdge
+        val modeChanged = dockMode != targetMode
+        dockEdge = targetEdge
+        dockMode = targetMode
+        if (targetMode == PillDockMode.COLLAPSED) {
+            cancelAutoCollapse()
+        }
+
+        val pill = controlPill
+        val params = pillParams
+        if (pill != null && params != null) {
+            val previousTopY = savedDockedY ?: params.y
+            val previousH = if (pill.height > 0) pill.height else pill.measuredHeight.coerceAtLeast(1)
+
+            pill.setDockState(targetEdge, targetMode)
+            val (screenW, screenH, safeInsets) = readPillDisplayMetricsAndInsets()
+            val (newW, newH) = measurePillSize(pill)
+            val newX = OverlayGeometry.computeDockedX(targetEdge, newW, screenW, safeInsets)
+            val newY = OverlayGeometry.alignTopYToCenter(
+                previousTopY = previousTopY,
+                previousHeightPx = previousH,
+                newHeightPx = newH,
+                screenHeightPx = screenH,
+                safeInsets = safeInsets,
+            )
+            params.x = newX
+            params.y = newY
+            savedDockedY = newY
+            try {
+                windowManager.updateViewLayout(pill, params)
+            } catch (e: Exception) {
+                Log.w(TAG, "updateViewLayout($targetEdge,$targetMode) failed: ${e.message}")
+            }
+        }
+
+        if (edgeChanged || modeChanged) {
+            _state.update {
+                it.copy(
+                    dockEdge = targetEdge,
+                    dockMode = targetMode,
+                    lastEvent = reason,
+                )
+            }
+            Log.d(TAG, "Overlay pill dock state -> $targetEdge/$targetMode ($reason)")
+        }
+    }
+
+    private fun scheduleAutoCollapse(delayMs: Long = AUTO_COLLAPSE_DELAY_MS) {
+        cancelAutoCollapse()
+        if (dockMode == PillDockMode.EXPANDED && controlPill != null) {
+            mainHandler.postDelayed(autoCollapseRunnable, delayMs)
+        }
+    }
+
+    private fun cancelAutoCollapse() {
+        mainHandler.removeCallbacks(autoCollapseRunnable)
     }
 
     private fun handleMicClick() {
@@ -458,6 +649,9 @@ class OverlayController(
             controlPill?.renderState(_state.value.visualState, micMuted = false)
             onMicMuteCallback?.invoke(false)
         }
+        if (dockMode == PillDockMode.EXPANDED) {
+            scheduleAutoCollapse()
+        }
         val callback = onMicTapCallback
         if (callback != null) {
             Log.d(TAG, "Overlay pill Mic single-tap (#$nextCount, wasMuted=$wasMuted) -> callback")
@@ -476,6 +670,7 @@ class OverlayController(
     }
 
     private fun handleTextCommandClick() {
+        setDockStateInternal(dockEdge, PillDockMode.COLLAPSED, reason = "Tucked for text command")
         _state.update {
             it.copy(
                 textCommandCount = it.textCommandCount + 1,
@@ -512,6 +707,9 @@ class OverlayController(
             )
         }
         controlPill?.renderState(OverlayVisualState.STOPPED, _state.value.micMuted)
+        if (dockMode == PillDockMode.EXPANDED) {
+            scheduleAutoCollapse(delayMs = STOP_COLLAPSE_DELAY_MS)
+        }
         Log.w("SafetyGate", "EMERGENCY STOP (#$nextCount) from $source: cleared annotations, set STOPPED, resetting touch")
         onStopCallback?.invoke(source)
 
@@ -555,66 +753,44 @@ class OverlayController(
     }
 
     private fun computeInitialPillOffset(pill: View): PillOffset {
-        val (screenW, screenH, safeInsets) = readDisplayMetricsAndInsets()
-        val pillW = pill.measuredWidth.coerceAtLeast(1)
-        val pillH = pill.measuredHeight.coerceAtLeast(1)
-        val saved = savedPillOffset
-        if (saved != null) {
-            return OverlayGeometry.clampPillPosition(
-                x = saved.x,
-                y = saved.y,
-                pillWidthPx = pillW,
-                pillHeightPx = pillH,
-                screenWidthPx = screenW,
-                screenHeightPx = screenH,
-                safeInsets = safeInsets,
-            )
+        val (screenW, screenH, safeInsets) = readPillDisplayMetricsAndInsets()
+        val (pillW, pillH) = measurePillSize(pill)
+        val initialX = OverlayGeometry.computeDockedX(dockEdge, pillW, screenW, safeInsets)
+        val savedY = savedDockedY
+        val initialY = if (savedY != null) {
+            OverlayGeometry.clampDockedY(savedY, pillH, screenH, safeInsets)
+        } else {
+            OverlayGeometry.computeDefaultDockedY(pillH, screenH, safeInsets)
         }
-        val defaultX = screenW - pillW - safeInsets.right
-        val defaultY = safeInsets.top + dp(12)
-        return OverlayGeometry.clampPillPosition(
-            x = defaultX,
-            y = defaultY,
-            pillWidthPx = pillW,
-            pillHeightPx = pillH,
-            screenWidthPx = screenW,
-            screenHeightPx = screenH,
-            safeInsets = safeInsets,
-        )
+        return PillOffset(x = initialX, y = initialY)
     }
 
-    private fun clampPillToCurrentDisplay(pill: View, targetX: Int, targetY: Int): PillOffset {
-        val (screenW, screenH, safeInsets) = readDisplayMetricsAndInsets()
-        val pillW = if (pill.width > 0) pill.width else pill.measuredWidth.coerceAtLeast(1)
-        val pillH = if (pill.height > 0) pill.height else pill.measuredHeight.coerceAtLeast(1)
-        return OverlayGeometry.clampPillPosition(
-            x = targetX,
-            y = targetY,
-            pillWidthPx = pillW,
-            pillHeightPx = pillH,
-            screenWidthPx = screenW,
-            screenHeightPx = screenH,
-            safeInsets = safeInsets,
+    private fun measurePillSize(pill: View): Pair<Int, Int> {
+        pill.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
         )
+        return pill.measuredWidth.coerceAtLeast(1) to pill.measuredHeight.coerceAtLeast(1)
     }
 
-    private fun readDisplayMetricsAndInsets(): Triple<Int, Int, SafeInsetsPx> {
+    private fun readPillDisplayMetricsAndInsets(): Triple<Int, Int, SafeInsetsPx> {
         val metrics = windowManager.currentWindowMetrics
         val bounds = metrics.bounds
         val sysInsets = metrics.windowInsets.getInsetsIgnoringVisibility(
             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
         )
-        val marginH = dp(8)
+        // Zero extra horizontal margin so the collapsed handle hugs the physical screen edge flush.
         val safeInsets = SafeInsetsPx(
-            left = sysInsets.left + marginH,
+            left = sysInsets.left,
             top = sysInsets.top + dp(8),
-            right = sysInsets.right + marginH,
+            right = sysInsets.right,
             bottom = sysInsets.bottom + dp(16),
         )
         return Triple(bounds.width(), bounds.height(), safeInsets)
     }
 
     private fun detachWindowsInternal() {
+        cancelAutoCollapse()
         dismissConfirmationModalInternal("Overlays detached (fail-closed)")
         controlPill?.let { pill ->
             try {
@@ -654,6 +830,9 @@ class OverlayController(
 
     companion object {
         private const val TAG = "AccessibilityCore"
+        private const val AUTO_COLLAPSE_DELAY_MS = 4000L
+        private const val STOP_COLLAPSE_DELAY_MS = 900L
+        private const val SWIPE_THRESHOLD_DP = 28
         const val EXTRA_OPEN_TEXT_COMMAND_SHEET = "com.skydive.mobileuse.EXTRA_OPEN_TEXT_COMMAND_SHEET"
         const val EXTRA_START_VOICE_COMMAND = "com.skydive.mobileuse.EXTRA_START_VOICE_COMMAND"
     }
