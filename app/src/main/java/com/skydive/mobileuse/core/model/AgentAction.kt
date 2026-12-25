@@ -26,6 +26,13 @@ sealed interface AgentAction {
     ) : AgentAction
 
     @Serializable
+    @SerialName("tap_som")
+    data class TapSom(
+        val markId: Int,
+        val label: String? = null,
+    ) : AgentAction
+
+    @Serializable
     @SerialName("type_text")
     data class TypeText(
         val text: String,

@@ -4,6 +4,9 @@ import com.skydive.mobileuse.accessibility.CoordinateMapper
 import com.skydive.mobileuse.accessibility.PixelBounds
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -89,5 +92,24 @@ class CoordinateMapperTest {
             val back = CoordinateMapper.denormalizeY(norm.toFloat(), height)
             assertTrue("Y drift too large for py=$py -> norm=$norm -> back=$back", abs(back - py) <= 2.0f)
         }
+    }
+
+    @Test
+    fun validatorAcceptsClosedUnitRangeAndRejectsOutOfRangeOrNonFinite() {
+        assertTrue(CoordinateMapper.isValidNormalized(0f, 0f))
+        assertTrue(CoordinateMapper.isValidNormalized(500f, 750f))
+        assertTrue(CoordinateMapper.isValidNormalized(1000f, 1000f))
+        assertNull(CoordinateMapper.validateNormalizedTap(0f, 1000f))
+        assertNull(CoordinateMapper.validateNormalizedSwipe(0f, 200f, 1000f, 800f))
+
+        assertFalse(CoordinateMapper.isValidNormalized(-0.1f, 500f))
+        assertFalse(CoordinateMapper.isValidNormalized(500f, 1000.1f))
+        assertFalse(CoordinateMapper.isValidNormalized(Float.NaN, 500f))
+        assertFalse(CoordinateMapper.isValidNormalized(500f, Float.POSITIVE_INFINITY))
+
+        assertNotNull(CoordinateMapper.validateNormalizedTap(-1f, 500f))
+        assertNotNull(CoordinateMapper.validateNormalizedTap(500f, 1001f))
+        assertNotNull(CoordinateMapper.validateNormalizedSwipe(-5f, 100f, 500f, 500f))
+        assertNotNull(CoordinateMapper.validateNormalizedSwipe(100f, 100f, 1005f, 500f))
     }
 }

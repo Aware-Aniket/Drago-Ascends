@@ -1128,4 +1128,73 @@ class MobileUseOrchestratorTest {
             }
         }
     }
+
+    @Test
+    fun externalUserTouchEntersPausedUserOverrideShowsCaptionAndYieldsToIdle() = runBlocking {
+        val tempDir: File = Files.createTempDirectory("orch_user_override").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val enteredTurn = CompletableDeferred<Unit>()
+            val holdTurn = CompletableDeferred<Unit>()
+            val captions = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val trace = TraceLogger(tempDir)
+            val brain = object : OrchestratorBrainPort {
+                override val events = MutableSharedFlow<BrainEvent>(extraBufferCapacity = 32)
+                override suspend fun startSession(config: OrchestratorConfig) = Unit
+                override suspend fun runTurn(userText: String, observation: ScreenObservation) {
+                    enteredTurn.complete(Unit)
+                    holdTurn.await()
+                }
+                override suspend fun stopSession() = Unit
+            }
+            val orch = MobileUseOrchestrator(
+                scope = scope,
+                perceptionProvider = object : PerceptionProvider {
+                    override fun capture(visionModeEnabled: Boolean, sparseNodeThreshold: Int) = obs()
+                },
+                brainPort = brain,
+                actionRunner = object : OrchestratorActionRunner {
+                    override suspend fun executeChecked(action: AgentAction, context: SafetyContext): GateExecutionResult =
+                        GateExecutionResult.Executed(SafetyDecision.Allow(), GestureResult.Success("ok"))
+                },
+                overlayBridge = object : OrchestratorOverlayBridge {
+                    override fun setVisualState(state: OverlayVisualState) = Unit
+                    override fun showCircle(normX: Float, normY: Float, label: String?) = Unit
+                    override fun showTapRipple(normX: Float, normY: Float) = Unit
+                    override fun showCaption(text: String) { captions += text }
+                    override fun clearAnnotations() = Unit
+                    override fun dismissConfirmation(reason: String) = Unit
+                },
+                voiceBridge = FakeVoice(),
+                traceLogger = trace,
+                logger = {},
+            )
+
+            // No-op when idle.
+            orch.onExternalUserTouch("TYPE_TOUCH_INTERACTION_START", holdDurationMs = 120L)
+            assertEquals(OrchestratorState.IDLE, orch.state.value.state)
+            assertTrue(captions.isEmpty())
+
+            // Mid-run external touch pauses immediately, clears queue, shows "You have control", then yields to IDLE.
+            val cfg = OrchestratorConfig(pacingMs = 50L, maxSteps = 5, speakReplies = false)
+            orch.enqueueOrStartCommand("First task", cfg)
+            withTimeout(3000L) { enteredTurn.await() }
+            orch.enqueueOrStartCommand("Queued task", cfg)
+            assertEquals(1, orch.state.value.commandQueueCount)
+
+            orch.onExternalUserTouch("TYPE_TOUCH_INTERACTION_START", holdDurationMs = 120L)
+            assertEquals(OrchestratorState.PAUSED_USER_OVERRIDE, orch.state.value.state)
+            assertEquals(0, orch.state.value.commandQueueCount)
+            assertTrue("Expected 'You have control' caption, got $captions", captions.contains(MobileUseOrchestrator.USER_OVERRIDE_MESSAGE))
+            val traceLines = trace.currentTraceFile()!!.readLines()
+            assertTrue(traceLines.any { it.contains("\"USER_OVERRIDE_PAUSE\"") })
+
+            awaitState(orch, OrchestratorState.IDLE)
+            holdTurn.complete(Unit)
+            orch.destroy()
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
 }

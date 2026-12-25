@@ -562,6 +562,10 @@ class AgentRuntimeHolder private constructor(context: Context) {
         Log.d(TAG, "Continuous mid-task mode updated to ${mode.name}")
     }
 
+    fun onExternalUserTouch(source: String) {
+        orchestrator.onExternalUserTouch(source)
+    }
+
     fun downloadOrVerifyVoskModel() {
         voiceEngine.downloadOrVerifyVoskModel()
     }

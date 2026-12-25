@@ -471,6 +471,11 @@ private fun SkydiveHomeHeroCard(
     val isCloudSttMode = voice.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API
     val isCloudSttMissingKey = isCloudSttMode && !voice.cloudSttHasApiKey
     val (accentColor, primaryLabel, secondaryHint) = when {
+        snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> Triple(
+            Color(0xFFF59E0B),
+            "You have control",
+            "Stopped — you have control",
+        )
         snap.state == OrchestratorState.AWAITING_CONFIRMATION -> Triple(
             Color(0xFFF59E0B),
             "Confirm Action",
@@ -1209,6 +1214,7 @@ private fun Phase7OrchestratorCard(
         OrchestratorState.OBSERVING,
         OrchestratorState.THINKING,
         OrchestratorState.AWAITING_CONFIRMATION,
+        OrchestratorState.PAUSED_USER_OVERRIDE,
         -> Triple(palette.warnContainer, palette.warnContent, palette.warnDot)
         OrchestratorState.ERROR -> Triple(palette.errorContainer, palette.errorContent, palette.errorDot)
         OrchestratorState.IDLE -> Triple(

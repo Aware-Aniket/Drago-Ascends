@@ -40,6 +40,10 @@ object VoiceReplyFormatter {
                 val target = proposedAction.label?.trim()?.takeIf { it.isNotEmpty() }
                 if (target != null) "Tapping $target." else "Tapping item ${proposedAction.nodeId}."
             }
+            is AgentAction.TapSom -> {
+                val target = proposedAction.label?.trim()?.takeIf { it.isNotEmpty() }
+                if (target != null) "Tapping $target." else "Tapping mark ${proposedAction.markId}."
+            }
             is AgentAction.TapXY ->
                 "Tapping screen at ${proposedAction.x.toInt()} by ${proposedAction.y.toInt()}."
             is AgentAction.TypeText ->

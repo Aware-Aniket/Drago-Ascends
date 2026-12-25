@@ -8,6 +8,7 @@ import com.skydive.mobileuse.brain.BrainSessionConfig
 import com.skydive.mobileuse.brain.BrainState
 import com.skydive.mobileuse.core.model.ScreenObservation
 import com.skydive.mobileuse.core.model.ServerConfig
+import com.skydive.mobileuse.perception.TreeRichnessScorer
 import com.skydive.mobileuse.safety.PromptSanitizer
 import java.io.IOException
 import java.net.ConnectException
@@ -552,11 +553,13 @@ class LaptopOllamaBrain(
         fun shouldAttachScreenshot(
             observation: ScreenObservation,
             visionModeEnabled: Boolean,
-            sparseNodeThreshold: Int = 4,
+            sparseNodeThreshold: Int = TreeRichnessScorer.DEFAULT_RICH_CLICKABLE_MIN,
         ): Boolean {
             if (observation.isContentSecureOrHidden) return false
             val base64 = observation.screenshot?.base64Payload?.takeIf { it.isNotBlank() } ?: return false
-            return visionModeEnabled || observation.nodes.size < sparseNodeThreshold
+            return visionModeEnabled ||
+                observation.perceptionLevel == TreeRichnessScorer.LEVEL_1_VISUAL_SOM ||
+                TreeRichnessScorer.treeRichnessScore(observation, sparseNodeThreshold) == TreeRichnessScorer.LEVEL_1_VISUAL_SOM
         }
 
         fun stripDataUrlPrefix(rawBase64: String): String {

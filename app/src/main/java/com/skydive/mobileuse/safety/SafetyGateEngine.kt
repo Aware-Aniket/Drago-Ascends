@@ -5,6 +5,7 @@ import com.skydive.mobileuse.core.model.GlobalActionType
 import com.skydive.mobileuse.core.model.RiskLevel
 import com.skydive.mobileuse.core.model.SafetyDecision
 import com.skydive.mobileuse.core.model.ScreenObservation
+import com.skydive.mobileuse.core.model.SomMark
 import com.skydive.mobileuse.core.model.UiNodeSnapshot
 
 data class SafetyContext(
@@ -28,6 +29,7 @@ object SafetyGateEngine {
     const val RULE_PASSWORD_FIELD = "RULE_PASSWORD_FIELD"
     const val RULE_HIGH_RISK_ACTION = "RULE_HIGH_RISK_ACTION"
     const val RULE_UNVERIFIED_TAP_TARGET = "RULE_UNVERIFIED_TAP_TARGET"
+    const val RULE_INVALID_SOM_MARK = "RULE_INVALID_SOM_MARK"
     const val RULE_CROSS_APP_EXFIL = "RULE_CROSS_APP_EXFIL"
 
     private const val REDACTED_PASSWORD = "[REDACTED_PASSWORD]"
@@ -149,7 +151,15 @@ object SafetyGateEngine {
             }
         }
 
-        // 3. HARD BLOCK: Password / credential fields (including TapXY hit-testing).
+        // 2c. HARD BLOCK: Unknown / hallucinated SoM mark_id (cannot resolve to valid coordinates).
+        if (action is AgentAction.TapSom && resolveSomMark(action.markId, obs) == null) {
+            return SafetyDecision.Block(
+                reason = "Unknown SoM mark id=${action.markId} ($RULE_INVALID_SOM_MARK).",
+                ruleId = RULE_INVALID_SOM_MARK,
+            )
+        }
+
+        // 3. HARD BLOCK: Password / credential fields (including TapXY and TapSom hit-testing).
         val passwordBlock = checkPasswordTarget(action, obs)
         if (passwordBlock != null) {
             return SafetyDecision.Block(
@@ -271,6 +281,17 @@ object SafetyGateEngine {
                     null
                 }
             }
+            is AgentAction.TapSom -> {
+                val mark = resolveSomMark(action.markId, obs) ?: return null
+                val hitPwd = nodes.firstOrNull { node ->
+                    (node.isPassword || node.text == REDACTED_PASSWORD) && node.containsPoint(mark.centerX, mark.centerY)
+                }
+                if (hitPwd != null) {
+                    "Refusing TapSom mark=${action.markId} (${mark.centerX}, ${mark.centerY}) intersecting password field (nodeId=${hitPwd.id})."
+                } else {
+                    null
+                }
+            }
             is AgentAction.TapXY -> {
                 val (normX, normY) = toNormalizedPoint(action, obs)
                 val hitPwd = nodes.firstOrNull { node ->
@@ -300,6 +321,25 @@ object SafetyGateEngine {
                     target?.contentDescription,
                     target?.viewIdResourceName?.substringAfterLast('/'),
                 ).joinToString(" ")
+            }
+            is AgentAction.TapSom -> {
+                val mark = resolveSomMark(action.markId, obs) ?: return null
+                val hitNodes = nodes.filter { it.containsPoint(mark.centerX, mark.centerY) }
+                val nodeLabels = hitNodes.flatMap { node ->
+                    listOfNotNull(node.text, node.contentDescription, node.viewIdResourceName?.substringAfterLast('/'))
+                }
+                val combined = (listOfNotNull(action.label, mark.text) + nodeLabels)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                if (combined.isBlank()) {
+                    val pkgLabel = obs?.packageName ?: "active app"
+                    return SafetyDecision.RequireConfirmation(
+                        reason = "Unverified SoM mark target (blank OCR label at mark ${action.markId}) ($RULE_UNVERIFIED_TAP_TARGET).",
+                        summary = "${summarizeAction(action)} in $pkgLabel",
+                        riskLevel = RiskLevel.MEDIUM,
+                    )
+                }
+                combined
             }
             is AgentAction.TapXY -> {
                 val (normX, normY) = toNormalizedPoint(action, obs)
@@ -411,8 +451,12 @@ object SafetyGateEngine {
         return false
     }
 
+    fun resolveSomMark(markId: Int, obs: ScreenObservation?): SomMark? =
+        obs?.somMarks?.firstOrNull { it.id == markId }
+
     fun summarizeAction(action: AgentAction): String = when (action) {
         is AgentAction.TapNode -> "Tap node ${action.nodeId}${action.label?.let { " (\"$it\")" }.orEmpty()}"
+        is AgentAction.TapSom -> "Tap SoM #${action.markId}${action.label?.let { " (\"$it\")" }.orEmpty()}"
         is AgentAction.TapXY -> "Tap (${action.x.toInt()}, ${action.y.toInt()})"
         is AgentAction.TypeText -> "Type text (${action.text.length} chars)"
         is AgentAction.Swipe -> "Swipe (${action.startX.toInt()},${action.startY.toInt()})→(${action.endX.toInt()},${action.endY.toInt()})"

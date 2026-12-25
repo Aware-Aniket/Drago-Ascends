@@ -15,9 +15,11 @@ import com.skydive.mobileuse.accessibility.GestureExecutor
 import com.skydive.mobileuse.accessibility.PrunedTreeResult
 import com.skydive.mobileuse.accessibility.UiTreePruner
 import com.skydive.mobileuse.overlay.OverlayController
+import com.skydive.mobileuse.perception.MlKitSomDetector
 import com.skydive.mobileuse.runtime.AgentRuntimeHolder
 import com.skydive.mobileuse.safety.HardwareKillSwitchDetector
 import com.skydive.mobileuse.safety.SafetyActionExecutor
+import com.skydive.mobileuse.safety.TouchOverrideDetector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +41,7 @@ class MobileUseAccessibilityService : AccessibilityService() {
 
     private val pruner = UiTreePruner()
     private val killSwitchDetector = HardwareKillSwitchDetector()
+    val touchOverrideDetector = TouchOverrideDetector()
 
     @Volatile
     private var latestNodeTargets: Map<Int, CapturedNodeTarget> = emptyMap()
@@ -48,6 +51,9 @@ class MobileUseAccessibilityService : AccessibilityService() {
             service = this,
             displayBoundsProvider = ::getDisplayBounds,
             targetLookup = { nodeId -> latestNodeTargets[nodeId] },
+            onDispatchWindowChanged = { startMs, endMs, inFlight ->
+                touchOverrideDetector.recordDispatchWindow(startMs, endMs, inFlight)
+            },
         )
     }
 
@@ -112,7 +118,25 @@ class MobileUseAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Intentionally lightweight; pruning runs on demand to avoid frame jitter.
+        if (event == null) return
+        val eventType = event.eventType
+        val matchesTouch = eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START ||
+            eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
+        if (!matchesTouch) return
+        val isOwnPackage = event.packageName?.toString() == packageName
+        if (touchOverrideDetector.isExternalUserTouch(
+                eventTimeMs = event.eventTime,
+                eventTypeMatches = true,
+                isOwnOverlayPackage = isOwnPackage,
+            )
+        ) {
+            val label = if (eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
+                "TYPE_TOUCH_INTERACTION_START"
+            } else {
+                "TYPE_VIEW_CLICKED"
+            }
+            AgentRuntimeHolder.peek()?.onExternalUserTouch(label)
+        }
     }
 
     override fun onInterrupt() {
@@ -128,6 +152,7 @@ class MobileUseAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         AgentRuntimeHolder.peek()?.onAccessibilityServiceDestroyed(this)
+        MlKitSomDetector.close()
         overlayController.destroy()
         clearActiveState()
         super.onDestroy()

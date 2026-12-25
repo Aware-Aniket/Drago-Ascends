@@ -311,10 +311,33 @@ class UiTreePruner(
                 append(" screen=").append(observation.screenWidthPx).append('x').append(observation.screenHeightPx)
                 append(" dpi=").append(observation.densityDpi)
                 append(" ime=").append(observation.keyboardVisible)
+                append(" level=").append(observation.perceptionLevel)
                 append(" nodes=").append(observation.nodes.size)
+                if (observation.somMarks.isNotEmpty()) {
+                    append(" som=").append(observation.somMarks.size)
+                }
+            }
+            val somSection = if (observation.somMarks.isNotEmpty()) {
+                buildString {
+                    appendLine()
+                    appendLine("SoM OCR Marks (call tap_som with mark_id):")
+                    observation.somMarks.forEach { mark ->
+                        append('[').append(mark.id).append("] \"")
+                            .append(mark.text.replace('\n', ' '))
+                            .append("\" (")
+                            .append(mark.boundsLeft).append(',')
+                            .append(mark.boundsTop).append(',')
+                            .append(mark.boundsRight).append(',')
+                            .append(mark.boundsBottom)
+                            .append(')')
+                            .appendLine()
+                    }
+                }.trimEnd()
+            } else {
+                ""
             }
             if (observation.nodes.isEmpty()) {
-                return "$header\n(no visible/interactive nodes)"
+                return "$header\n(no visible/interactive nodes)$somSection"
             }
             return buildString {
                 appendLine(header)
@@ -346,6 +369,9 @@ class UiTreePruner(
                         append(" [").append(flags).append(']')
                     }
                     appendLine()
+                }
+                if (somSection.isNotEmpty()) {
+                    append(somSection)
                 }
             }.trimEnd()
         }
