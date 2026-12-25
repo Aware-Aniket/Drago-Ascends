@@ -18,9 +18,9 @@ import org.junit.Test
 class MobileUseToolSchemaTest {
 
     @Test
-    fun buildsAllEightValidFunctionToolSchemas() {
+    fun buildsAllNineValidFunctionToolSchemas() {
         val tools = MobileUseToolSchema.buildToolsJson()
-        assertEquals(8, tools.size)
+        assertEquals(9, tools.size)
 
         val names = tools.map { elem ->
             val obj = elem.jsonObject
@@ -161,6 +161,25 @@ class MobileUseToolSchemaTest {
         assertTrue(sys.contains("Use `annotate_circle` ONLY when the user asks a tutor/highlight question"))
         assertTrue(sys.contains("NEVER `annotate_circle`"))
         assertTrue(sys.contains("open_app(app_name)"))
+        assertTrue(sys.contains("tap_som(mark_id)"))
         assertTrue(sys.contains("ALL required parameters"))
+    }
+
+    @Test
+    fun parsesTapSomAndRejectsNonPositiveOrMissingMarkId() {
+        val valid = MobileUseToolSchema.parseToolCall(
+            "tap_som",
+            buildJsonObject { put("mark_id", 3); put("label", "Play") },
+        ) as ToolParseResult.Parsed
+        assertEquals(AgentAction.TapSom(markId = 3, label = "Play"), valid.action)
+
+        val zero = MobileUseToolSchema.parseToolCall("tap_som", buildJsonObject { put("mark_id", 0) })
+        assertTrue(zero is ToolParseResult.Invalid)
+
+        val neg = MobileUseToolSchema.parseToolCall("tap_som", buildJsonObject { put("mark_id", -2) })
+        assertTrue(neg is ToolParseResult.Invalid)
+
+        val missing = MobileUseToolSchema.parseToolCall("tap_som", buildJsonObject {})
+        assertTrue(missing is ToolParseResult.Invalid)
     }
 }

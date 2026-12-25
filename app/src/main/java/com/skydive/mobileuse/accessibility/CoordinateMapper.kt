@@ -117,4 +117,39 @@ object CoordinateMapper {
         x = (bounds.left + bounds.right) / 2f,
         y = (bounds.top + bounds.bottom) / 2f,
     )
+
+    fun isValidNormalized(x: Float, y: Float): Boolean =
+        x.isFinite() && y.isFinite() &&
+            x >= NORM_MIN.toFloat() && x <= NORM_MAX.toFloat() &&
+            y >= NORM_MIN.toFloat() && y <= NORM_MAX.toFloat()
+
+    /**
+     * Rejects out-of-range normalized tap coordinates (< 0, > 1000, NaN, Infinity)
+     * before dispatching any gesture. Returns null when valid, or an error message when invalid.
+     */
+    fun validateNormalizedTap(x: Float, y: Float): String? =
+        if (isValidNormalized(x, y)) {
+            null
+        } else {
+            "Out-of-range normalized tap coordinate ($x, $y); expected [$NORM_MIN, $NORM_MAX]."
+        }
+
+    /**
+     * Rejects out-of-range normalized swipe endpoints (< 0, > 1000, NaN, Infinity)
+     * before dispatching any gesture. Returns null when valid, or an error message when invalid.
+     */
+    fun validateNormalizedSwipe(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+    ): String? {
+        if (!isValidNormalized(startX, startY)) {
+            return "Out-of-range normalized swipe start ($startX, $startY); expected [$NORM_MIN, $NORM_MAX]."
+        }
+        if (!isValidNormalized(endX, endY)) {
+            return "Out-of-range normalized swipe end ($endX, $endY); expected [$NORM_MIN, $NORM_MAX]."
+        }
+        return null
+    }
 }

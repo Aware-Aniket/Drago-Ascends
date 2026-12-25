@@ -15,8 +15,10 @@ import android.text.TextPaint
 import android.util.TypedValue
 import android.view.View
 import android.view.WindowInsets
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import com.skydive.mobileuse.accessibility.CoordinateMapper
+import com.skydive.mobileuse.capture.NormalizedRect
 
 /**
  * Window 1: Full-screen transparent, non-touchable, non-focusable canvas for visual guidance.
@@ -60,6 +62,13 @@ class AnnotationCanvasView(
         var alpha: Float = 1f,
     )
 
+    private data class GhostCursorState(
+        val start: CursorPoint,
+        val control: CursorPoint,
+        val end: CursorPoint,
+        var progress: Float = 0f,
+    )
+
     private val density = context.resources.displayMetrics.density
     private fun sp(value: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, context.resources.displayMetrics)
@@ -73,6 +82,10 @@ class AnnotationCanvasView(
     private var caption: CaptionItem? = null
     private var captionClearRunnable: Runnable? = null
     private var captionFadeAnimator: ValueAnimator? = null
+    private var ghostCursor: GhostCursorState? = null
+    private var ghostCursorAnimator: ValueAnimator? = null
+    private var ghostCursorBoundsCallback: ((NormalizedRect?) -> Unit)? = null
+    private var lastReportedCursorRect: NormalizedRect? = null
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -232,10 +245,92 @@ class AnnotationCanvasView(
         notifyAndInvalidate()
     }
 
+    fun animateGhostCursor(
+        startNormX: Float,
+        startNormY: Float,
+        endNormX: Float,
+        endNormY: Float,
+        durationMs: Long,
+        onBoundsUpdated: (NormalizedRect?) -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
+        ghostCursorAnimator?.cancel()
+        ghostCursorAnimator = null
+        val start = CursorPoint(startNormX.coerceIn(0f, 1000f), startNormY.coerceIn(0f, 1000f))
+        val end = CursorPoint(endNormX.coerceIn(0f, 1000f), endNormY.coerceIn(0f, 1000f))
+        val control = BezierCursorMath.computeControlPoint(start, end)
+        val state = GhostCursorState(start = start, control = control, end = end, progress = 0f)
+        ghostCursor = state
+        ghostCursorBoundsCallback = onBoundsUpdated
+        reportCursorBounds(start.x, start.y)
+
+        val safeDuration = durationMs.coerceIn(20L, 1000L)
+        var completed = false
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = safeDuration
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { anim ->
+                val t = anim.animatedValue as Float
+                state.progress = t
+                val pt = BezierCursorMath.evaluateQuadraticBezier(start, control, end, t)
+                reportCursorBounds(pt.x, pt.y)
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (ghostCursorAnimator === animation) ghostCursorAnimator = null
+                    if (ghostCursor === state) ghostCursor = null
+                    lastReportedCursorRect = null
+                    ghostCursorBoundsCallback?.invoke(null)
+                    ghostCursorBoundsCallback = null
+                    notifyAndInvalidate()
+                    if (!completed) {
+                        completed = true
+                        onComplete()
+                    }
+                }
+
+                override fun onAnimationCancel(animation: Animator) {
+                    if (ghostCursorAnimator === animation) ghostCursorAnimator = null
+                    if (ghostCursor === state) ghostCursor = null
+                    lastReportedCursorRect = null
+                    ghostCursorBoundsCallback?.invoke(null)
+                    ghostCursorBoundsCallback = null
+                    if (!completed) {
+                        completed = true
+                        onComplete()
+                    }
+                }
+            })
+        }
+        ghostCursorAnimator = animator
+        animator.start()
+        notifyAndInvalidate()
+    }
+
+    private fun reportCursorBounds(centerNormX: Float, centerNormY: Float) {
+        val next = BezierCursorMath.computeCursorExclusionRect(centerNormX, centerNormY)
+        val prev = lastReportedCursorRect
+        if (prev == null ||
+            kotlin.math.abs(next.left - prev.left) >= 8f ||
+            kotlin.math.abs(next.top - prev.top) >= 8f
+        ) {
+            lastReportedCursorRect = next
+            ghostCursorBoundsCallback?.invoke(next)
+        }
+    }
+
     fun clearAnnotations() {
         val animCopy = activeAnimators.toList()
         activeAnimators.clear()
         animCopy.forEach { it.cancel() }
+
+        ghostCursorAnimator?.cancel()
+        ghostCursorAnimator = null
+        ghostCursor = null
+        lastReportedCursorRect = null
+        ghostCursorBoundsCallback?.invoke(null)
+        ghostCursorBoundsCallback = null
 
         scheduledRunnables.values.forEach { removeCallbacks(it) }
         scheduledRunnables.clear()
@@ -266,6 +361,7 @@ class AnnotationCanvasView(
         circles.forEach { drawCircleItem(canvas, it, w, h) }
         arrows.forEach { drawArrowItem(canvas, it, w, h) }
         ripples.forEach { drawRippleItem(canvas, it, w, h) }
+        ghostCursor?.let { drawGhostCursor(canvas, it, w, h) }
         caption?.let { drawCaption(canvas, it, w, h) }
     }
 
@@ -359,6 +455,48 @@ class AnnotationCanvasView(
         canvas.drawCircle(cx, cy, dotRadius + 1.8f * density, fillPaint)
         fillPaint.color = withAlpha(Color.WHITE, innerAlpha)
         canvas.drawCircle(cx, cy, dotRadius, fillPaint)
+    }
+
+    private fun drawGhostCursor(canvas: Canvas, state: GhostCursorState, w: Int, h: Int) {
+        val t = state.progress.coerceIn(0f, 1f)
+        val cur = BezierCursorMath.evaluateQuadraticBezier(state.start, state.control, state.end, t)
+        val cx = CoordinateMapper.denormalizeX(cur.x, w)
+        val cy = CoordinateMapper.denormalizeY(cur.y, h)
+
+        // Subtle trailing curve segment showing direction of travel.
+        val tailStart = (t - 0.28f).coerceAtLeast(0f)
+        if (t > tailStart + 0.01f) {
+            arrowPath.reset()
+            val steps = 8
+            for (i in 0..steps) {
+                val st = tailStart + (t - tailStart) * (i.toFloat() / steps.toFloat())
+                val pt = BezierCursorMath.evaluateQuadraticBezier(state.start, state.control, state.end, st)
+                val px = CoordinateMapper.denormalizeX(pt.x, w)
+                val py = CoordinateMapper.denormalizeY(pt.y, h)
+                if (i == 0) arrowPath.moveTo(px, py) else arrowPath.lineTo(px, py)
+            }
+            haloPaint.color = Color.argb(95, 0, 0, 0)
+            haloPaint.strokeWidth = 6f * density
+            canvas.drawPath(arrowPath, haloPaint)
+            strokePaint.color = Color.argb(150, 56, 189, 248)
+            strokePaint.strokeWidth = 3f * density
+            canvas.drawPath(arrowPath, strokePaint)
+        }
+
+        // Translucent glowing halo + dark rim + bright white pointer core.
+        fillPaint.color = Color.argb(72, 56, 189, 248)
+        canvas.drawCircle(cx, cy, 20f * density, fillPaint)
+
+        haloPaint.color = Color.argb(165, 0, 0, 0)
+        haloPaint.strokeWidth = 3.5f * density
+        canvas.drawCircle(cx, cy, 12f * density, haloPaint)
+
+        strokePaint.color = Color.argb(235, 52, 211, 153)
+        strokePaint.strokeWidth = 2.4f * density
+        canvas.drawCircle(cx, cy, 12f * density, strokePaint)
+
+        fillPaint.color = Color.argb(245, 255, 255, 255)
+        canvas.drawCircle(cx, cy, 5.2f * density, fillPaint)
     }
 
     private fun drawLabelChip(canvas: Canvas, text: String, centerX: Float, centerY: Float, canvasWidth: Int) {

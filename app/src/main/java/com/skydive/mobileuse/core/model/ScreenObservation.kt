@@ -18,7 +18,22 @@ data class ScreenObservation(
     val isContentSecureOrHidden: Boolean = false,
     val nodes: List<UiNodeSnapshot> = emptyList(),
     val screenshot: EncodedScreenshotMeta? = null,
+    val somMarks: List<SomMark> = emptyList(),
+    val perceptionLevel: Int = 0,
 )
+
+@Serializable
+data class SomMark(
+    val id: Int,
+    val text: String,
+    val boundsLeft: Int,
+    val boundsTop: Int,
+    val boundsRight: Int,
+    val boundsBottom: Int,
+) {
+    val centerX: Float get() = (boundsLeft + boundsRight) / 2f
+    val centerY: Float get() = (boundsTop + boundsBottom) / 2f
+}
 
 @Serializable
 data class UiNodeSnapshot(

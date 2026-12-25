@@ -15,6 +15,7 @@ import com.skydive.mobileuse.overlay.OverlayVisualState
 import com.skydive.mobileuse.safety.GateExecutionResult
 import com.skydive.mobileuse.safety.SafetyContext
 import com.skydive.mobileuse.safety.SafetyGateEngine
+import com.skydive.mobileuse.safety.TouchOverrideDetector
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +54,9 @@ class MobileUseOrchestrator(
 
     @Volatile
     private var taskJob: Job? = null
+
+    @Volatile
+    private var userOverrideJob: Job? = null
 
     @Volatile
     private var activeTurnJob: Job? = null
@@ -195,6 +200,8 @@ class MobileUseOrchestrator(
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty()) return
 
+        userOverrideJob?.cancel()
+        userOverrideJob = null
         stopInternal(
             reason = "Replaced by new task",
             emitStoppedOverlay = false,
@@ -285,11 +292,56 @@ class MobileUseOrchestrator(
         logger("Orchestrator steerTask -> \"$clean\" (cancelledPacing=$wokenPacing, cancelledTurn=$interruptedThinking)")
     }
 
+    /**
+     * User-Always-Wins touch override: when the user physically touches the screen mid-run
+     * (outside GestureExecutor's +-150 ms dispatch window), immediately pause/cancel the task,
+     * clear the queue, show "You have control" for 2.5 seconds, then yield cleanly to IDLE.
+     */
+    fun onExternalUserTouch(
+        source: String = "Physical touch",
+        holdDurationMs: Long = TouchOverrideDetector.DEFAULT_OVERRIDE_HOLD_MS,
+    ) {
+        if (!_state.value.isRunning) return
+        logger("USER OVERRIDE triggered by $source -> PAUSED_USER_OVERRIDE (${holdDurationMs}ms)")
+        stopInternal(
+            reason = "User touch override: $source",
+            emitStoppedOverlay = false,
+            clearQueue = true,
+            preserveContinuousVoice = true,
+        )
+        recordTrace(
+            eventType = "USER_OVERRIDE_PAUSE",
+            state = OrchestratorState.PAUSED_USER_OVERRIDE.name,
+            detail = "$source -> hold=${holdDurationMs}ms",
+        )
+        _state.update {
+            it.copy(
+                state = OrchestratorState.PAUSED_USER_OVERRIDE,
+                lastActionSummary = USER_OVERRIDE_MESSAGE,
+                errorMessage = null,
+            )
+        }
+        overlayBridge.setVisualState(OverlayVisualState.PAUSED)
+        overlayBridge.showCaption(USER_OVERRIDE_MESSAGE)
+        userOverrideJob?.cancel()
+        userOverrideJob = scope.launch {
+            delay(holdDurationMs.coerceAtLeast(0L))
+            if (_state.value.state == OrchestratorState.PAUSED_USER_OVERRIDE) {
+                transitionTo(OrchestratorState.IDLE)
+                logger("USER OVERRIDE hold elapsed -> yielded cleanly to IDLE")
+            }
+        }
+    }
+
     fun stopTask(reason: String = "Stopped by user") {
+        userOverrideJob?.cancel()
+        userOverrideJob = null
         stopInternal(reason = reason, emitStoppedOverlay = true, clearQueue = true)
     }
 
     fun destroy() {
+        userOverrideJob?.cancel()
+        userOverrideJob = null
         stopInternal(reason = "Orchestrator destroyed", emitStoppedOverlay = false, clearQueue = true)
         brainCollectorJob?.cancel()
         brainCollectorJob = null
@@ -347,7 +399,12 @@ class MobileUseOrchestrator(
 
                 // 1. OBSERVING
                 transitionTo(OrchestratorState.OBSERVING, stepIndex = step)
-                val perception = perceptionProvider.capture(
+                val basePerception = perceptionProvider.capture(
+                    visionModeEnabled = config.visionModeEnabled,
+                    sparseNodeThreshold = config.sparseNodeThreshold,
+                )
+                val perception = perceptionProvider.enrichWithSom(
+                    captured = basePerception,
                     visionModeEnabled = config.visionModeEnabled,
                     sparseNodeThreshold = config.sparseNodeThreshold,
                 )
@@ -847,6 +904,10 @@ class MobileUseOrchestrator(
                 val cy = (node.boundsTop + node.boundsBottom) / 2f
                 overlayBridge.showTapRipple(cx, cy)
             }
+            is AgentAction.TapSom -> {
+                val mark = SafetyGateEngine.resolveSomMark(action.markId, obs) ?: return
+                overlayBridge.showTapRipple(mark.centerX, mark.centerY)
+            }
             is AgentAction.TapXY -> {
                 val x = if (action.normalized || obs.screenWidthPx <= 0) {
                     action.x
@@ -879,6 +940,11 @@ class MobileUseOrchestrator(
             val label = action.label?.trim()?.takeIf { it.isNotEmpty() }
                 ?: obs.nodes.firstOrNull { it.id == action.nodeId }?.text?.trim()?.takeIf { it.isNotEmpty() }
             if (label != null) "Tapping $label" else "Tapping item ${action.nodeId}"
+        }
+        is AgentAction.TapSom -> {
+            val label = action.label?.trim()?.takeIf { it.isNotEmpty() }
+                ?: SafetyGateEngine.resolveSomMark(action.markId, obs)?.text?.trim()?.takeIf { it.isNotEmpty() }
+            if (label != null) "Tapping $label" else "Tapping mark ${action.markId}"
         }
         is AgentAction.TapXY -> "Tapping (${action.x.toInt()}, ${action.y.toInt()})"
         is AgentAction.TypeText -> "Typing text"
@@ -996,11 +1062,16 @@ class MobileUseOrchestrator(
         const val LOOP_BREAKER_MESSAGE = "Stopped repeating same action (no screen change)"
         const val STUCK_TOUCH_RESET_MESSAGE = "Stopped: screen unresponsive after 2 no-op actions (touch reset)"
         const val STUCK_TOUCH_RESET_SKIPPED_MESSAGE = "Screen unresponsive — stopped safely"
+        const val USER_OVERRIDE_MESSAGE = "You have control"
 
         private fun extractTapNormPoint(action: AgentAction, obs: ScreenObservation): Pair<Float, Float>? = when (action) {
             is AgentAction.TapNode -> {
                 val node = obs.nodes.firstOrNull { it.id == action.nodeId } ?: return null
                 ((node.boundsLeft + node.boundsRight) / 2f) to ((node.boundsTop + node.boundsBottom) / 2f)
+            }
+            is AgentAction.TapSom -> {
+                val mark = SafetyGateEngine.resolveSomMark(action.markId, obs) ?: return null
+                mark.centerX to mark.centerY
             }
             is AgentAction.TapXY -> {
                 val x = if (action.normalized || obs.screenWidthPx <= 0) {

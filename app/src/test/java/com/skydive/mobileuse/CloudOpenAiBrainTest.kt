@@ -145,7 +145,7 @@ class CloudOpenAiBrainTest {
             assertEquals("/v1/chat/completions", req1.path)
             assertEquals("Bearer $testSecret", req1.getHeader("Authorization"))
             val body1 = Json.parseToJsonElement(req1.body.readUtf8()).jsonObject
-            assertEquals(8, body1["tools"]!!.jsonArray.size)
+            assertEquals(9, body1["tools"]!!.jsonArray.size)
             val userContent1 = body1["messages"]!!.jsonArray[1].jsonObject["content"] as JsonArray
             assertEquals("image_url", userContent1[1].jsonObject["type"]!!.let { (it as JsonPrimitive).content })
 

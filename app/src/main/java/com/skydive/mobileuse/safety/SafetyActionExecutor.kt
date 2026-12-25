@@ -75,7 +75,7 @@ class SafetyActionExecutor(
                 when (outcome) {
                     is ConfirmationOutcome.Approved -> {
                         logger("APPROVED action=${SafetyGateEngine.summarizeAction(action)}")
-                        val gestureResult = if (dryRun) null else dispatch(action, resolvedPkg)
+                        val gestureResult = if (dryRun) null else dispatch(action, resolvedPkg, effectiveContext.observation)
                         GateExecutionResult.Executed(decision, gestureResult, dryRun = dryRun)
                     }
                     is ConfirmationOutcome.Denied -> {
@@ -87,16 +87,25 @@ class SafetyActionExecutor(
 
             is SafetyDecision.Allow -> {
                 logger("ALLOW action=${SafetyGateEngine.summarizeAction(action)} dryRun=$dryRun")
-                val gestureResult = if (dryRun) null else dispatch(action, resolvedPkg)
+                val gestureResult = if (dryRun) null else dispatch(action, resolvedPkg, effectiveContext.observation)
                 GateExecutionResult.Executed(decision, gestureResult, dryRun = dryRun)
             }
         }
     }
 
-    private suspend fun dispatch(action: AgentAction, resolvedOpenAppPackage: String?): GestureResult {
+    private suspend fun dispatch(
+        action: AgentAction,
+        resolvedOpenAppPackage: String?,
+        observation: com.skydive.mobileuse.core.model.ScreenObservation?,
+    ): GestureResult {
         val executor = gestureExecutorProvider()
         return when (action) {
             is AgentAction.TapNode -> executor.tapNode(action.nodeId)
+            is AgentAction.TapSom -> {
+                val mark = SafetyGateEngine.resolveSomMark(action.markId, observation)
+                    ?: return GestureResult.Failure("TAP_SOM", "Unknown SoM mark id=${action.markId}")
+                executor.tapNormalizedXY(mark.centerX, mark.centerY)
+            }
             is AgentAction.TapXY -> executor.tapNormalizedXY(action.x, action.y)
             is AgentAction.TypeText -> executor.typeText(action.text, action.nodeId, action.clearExisting)
             is AgentAction.Swipe -> executor.swipeNormalized(action.startX, action.startY, action.endX, action.endY, action.durationMs)

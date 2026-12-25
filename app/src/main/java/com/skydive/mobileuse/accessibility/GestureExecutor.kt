@@ -4,9 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import com.skydive.mobileuse.core.model.GlobalActionType
+import com.skydive.mobileuse.overlay.CursorSpeed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -38,13 +40,23 @@ class GestureExecutor(
     private val service: AccessibilityService,
     private val displayBoundsProvider: () -> DisplayBounds,
     private val targetLookup: (Int) -> CapturedNodeTarget?,
+    private val clockMs: () -> Long = { SystemClock.uptimeMillis() },
+    private val onBeforeGestureCursor: (suspend (startNormX: Float, startNormY: Float, endNormX: Float, endNormY: Float, durationMs: Long) -> Unit)? = null,
+    private val cursorDurationProvider: () -> Long = { CursorSpeed.DEFAULT.durationMs },
+    private val onDispatchWindowChanged: ((startMs: Long, endMs: Long, inFlight: Boolean) -> Unit)? = null,
 ) {
     private val gestureMutex = Mutex()
 
+    @Volatile
+    private var lastTouchNormX: Float = 500f
+
+    @Volatile
+    private var lastTouchNormY: Float = 500f
+
     /**
      * Taps a previously pruned node by [nodeId].
-     * Attempts fresh live-node `ACTION_CLICK` first (checking up to 2 clickable ancestors),
-     * then falls back to `dispatchGesture` at the node's pixel center.
+     * Glides the Bezier ghost cursor to the node center first, then attempts live-node
+     * `ACTION_CLICK` (checking up to 2 clickable ancestors) with `dispatchGesture` fallback.
      */
     suspend fun tapNode(nodeId: Int): GestureResult = gestureMutex.withLock {
         val target = targetLookup(nodeId)
@@ -53,7 +65,11 @@ class GestureExecutor(
                 reason = "Node id=$nodeId not found in latest pruned tree snapshot.",
             )
 
-        val actionClickResult = tryPerformActionClick(target)
+        val normCenterX = ((target.normalizedBounds.left + target.normalizedBounds.right) / 2f).coerceIn(0f, 1000f)
+        val normCenterY = ((target.normalizedBounds.top + target.normalizedBounds.bottom) / 2f).coerceIn(0f, 1000f)
+        glideCursorTo(normCenterX, normCenterY)
+
+        val actionClickResult = withDispatchWindow { tryPerformActionClick(target) }
         if (actionClickResult != null) {
             return@withLock actionClickResult
         }
@@ -79,12 +95,17 @@ class GestureExecutor(
 
     /**
      * Dispatches a tap at normalized (0..1000) screen coordinates.
+     * Rejects out-of-range coordinates (< 0 or > 1000, NaN, Infinity) before gliding or dispatching.
      */
     suspend fun tapNormalizedXY(
         normX: Float,
         normY: Float,
         durationMs: Long = DEFAULT_TAP_DURATION_MS,
     ): GestureResult = gestureMutex.withLock {
+        CoordinateMapper.validateNormalizedTap(normX, normY)?.let { error ->
+            Log.w(TAG, "tapNormalizedXY rejected: $error")
+            return@withLock GestureResult.Failure(method = METHOD_DISPATCH_GESTURE, reason = error)
+        }
         val display = displayBoundsProvider()
         if (display.widthPx <= 0 || display.heightPx <= 0) {
             return@withLock GestureResult.Failure(
@@ -92,6 +113,7 @@ class GestureExecutor(
                 reason = "Display bounds unavailable (${display.widthPx}x${display.heightPx}).",
             )
         }
+        glideCursorTo(normX, normY)
         val px = CoordinateMapper.denormalizeX(normX, display.widthPx)
         val py = CoordinateMapper.denormalizeY(normY, display.heightPx)
         val safeDuration = durationMs.coerceIn(20L, 500L)
@@ -182,6 +204,7 @@ class GestureExecutor(
 
     /**
      * Dispatches a swipe between normalized (0..1000) endpoints.
+     * Rejects out-of-range endpoints (< 0 or > 1000, NaN, Infinity) before gliding or dispatching.
      */
     suspend fun swipeNormalized(
         startX: Float,
@@ -190,6 +213,10 @@ class GestureExecutor(
         endY: Float,
         durationMs: Long = 300L,
     ): GestureResult = gestureMutex.withLock {
+        CoordinateMapper.validateNormalizedSwipe(startX, startY, endX, endY)?.let { error ->
+            Log.w(TAG, "swipeNormalized rejected: $error")
+            return@withLock GestureResult.Failure(method = METHOD_SWIPE, reason = error)
+        }
         val display = displayBoundsProvider()
         if (display.widthPx <= 0 || display.heightPx <= 0) {
             return@withLock GestureResult.Failure(
@@ -197,6 +224,9 @@ class GestureExecutor(
                 reason = "Display bounds unavailable (${display.widthPx}x${display.heightPx}).",
             )
         }
+        glideCursorTo(startX, startY)
+        lastTouchNormX = endX
+        lastTouchNormY = endY
         val sx = CoordinateMapper.denormalizeX(startX, display.widthPx)
         val sy = CoordinateMapper.denormalizeY(startY, display.heightPx)
         val ex = CoordinateMapper.denormalizeX(endX, display.widthPx)
@@ -225,7 +255,13 @@ class GestureExecutor(
             GlobalActionType.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
             GlobalActionType.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
         }
-        val ok = service.performGlobalAction(constant)
+        val startMs = clockMs()
+        onDispatchWindowChanged?.invoke(startMs, startMs, true)
+        val ok = try {
+            service.performGlobalAction(constant)
+        } finally {
+            onDispatchWindowChanged?.invoke(startMs, clockMs(), false)
+        }
         Log.d(TAG, "performGlobal($actionType) -> ok=$ok")
         return if (ok) {
             GestureResult.Success(method = METHOD_GLOBAL_ACTION, detail = actionType.name)
@@ -343,48 +379,75 @@ class GestureExecutor(
         return dispatchGestureAwait(gesture, durationMs, METHOD_DISPATCH_GESTURE)
     }
 
+    private suspend fun glideCursorTo(targetNormX: Float, targetNormY: Float) {
+        val fromX = lastTouchNormX
+        val fromY = lastTouchNormY
+        val cursorHook = onBeforeGestureCursor
+        if (cursorHook != null) {
+            cursorHook(fromX, fromY, targetNormX, targetNormY, cursorDurationProvider())
+        }
+        lastTouchNormX = targetNormX
+        lastTouchNormY = targetNormY
+    }
+
+    private inline fun <T> withDispatchWindow(block: () -> T): T {
+        val startMs = clockMs()
+        onDispatchWindowChanged?.invoke(startMs, startMs, true)
+        return try {
+            block()
+        } finally {
+            onDispatchWindowChanged?.invoke(startMs, clockMs(), false)
+        }
+    }
+
     private suspend fun dispatchGestureAwait(
         gesture: GestureDescription,
         expectedDurationMs: Long,
         method: String,
     ): GestureResult {
         val timeoutMs = expectedDurationMs + CALLBACK_TIMEOUT_MARGIN_MS
-        val result = withContext(Dispatchers.Main.immediate) {
-            withTimeoutOrNull(timeoutMs) {
-                suspendCancellableCoroutine { cont ->
-                    val dispatched = service.dispatchGesture(
-                        gesture,
-                        object : AccessibilityService.GestureResultCallback() {
-                            override fun onCompleted(gestureDescription: GestureDescription?) {
-                                if (cont.isActive) {
-                                    cont.resume(GestureResult.Success(method = method))
+        val startMs = clockMs()
+        onDispatchWindowChanged?.invoke(startMs, startMs, true)
+        val result = try {
+            withContext(Dispatchers.Main.immediate) {
+                withTimeoutOrNull(timeoutMs) {
+                    suspendCancellableCoroutine { cont ->
+                        val dispatched = service.dispatchGesture(
+                            gesture,
+                            object : AccessibilityService.GestureResultCallback() {
+                                override fun onCompleted(gestureDescription: GestureDescription?) {
+                                    if (cont.isActive) {
+                                        cont.resume(GestureResult.Success(method = method))
+                                    }
                                 }
-                            }
 
-                            override fun onCancelled(gestureDescription: GestureDescription?) {
-                                if (cont.isActive) {
-                                    cont.resume(
-                                        GestureResult.Failure(
-                                            method = method,
-                                            reason = "Gesture was cancelled by the system.",
-                                            cancelled = true,
-                                        ),
-                                    )
+                                override fun onCancelled(gestureDescription: GestureDescription?) {
+                                    if (cont.isActive) {
+                                        cont.resume(
+                                            GestureResult.Failure(
+                                                method = method,
+                                                reason = "Gesture was cancelled by the system.",
+                                                cancelled = true,
+                                            ),
+                                        )
+                                    }
                                 }
-                            }
-                        },
-                        null,
-                    )
-                    if (!dispatched && cont.isActive) {
-                        cont.resume(
-                            GestureResult.Failure(
-                                method = method,
-                                reason = "dispatchGesture returned false (check canPerformGestures).",
-                            ),
+                            },
+                            null,
                         )
+                        if (!dispatched && cont.isActive) {
+                            cont.resume(
+                                GestureResult.Failure(
+                                    method = method,
+                                    reason = "dispatchGesture returned false (check canPerformGestures).",
+                                ),
+                            )
+                        }
                     }
                 }
             }
+        } finally {
+            onDispatchWindowChanged?.invoke(startMs, clockMs(), false)
         }
         return result ?: GestureResult.Failure(
             method = method,

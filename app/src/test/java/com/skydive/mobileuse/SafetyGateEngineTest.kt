@@ -337,4 +337,54 @@ class SafetyGateEngineTest {
         )
         assertTrue(allowSettings is SafetyDecision.Allow)
     }
+
+    @Test
+    fun tapSomEnforcesUnknownPasswordHighRiskBlankAndSafeRules() {
+        val somObs = obs(
+            pkg = "com.android.chrome",
+            nodes = listOf(
+                UiNodeSnapshot(
+                    id = 0,
+                    text = "[REDACTED_PASSWORD]",
+                    isPassword = true,
+                    boundsLeft = 100,
+                    boundsTop = 100,
+                    boundsRight = 900,
+                    boundsBottom = 200,
+                ),
+            ),
+        ).copy(
+            somMarks = listOf(
+                com.skydive.mobileuse.core.model.SomMark(id = 1, text = "Continue", boundsLeft = 200, boundsTop = 700, boundsRight = 800, boundsBottom = 800),
+                com.skydive.mobileuse.core.model.SomMark(id = 2, text = "Pay ₹500", boundsLeft = 200, boundsTop = 500, boundsRight = 800, boundsBottom = 600),
+                com.skydive.mobileuse.core.model.SomMark(id = 3, text = "   ", boundsLeft = 200, boundsTop = 300, boundsRight = 800, boundsBottom = 400),
+                com.skydive.mobileuse.core.model.SomMark(id = 4, text = "Show", boundsLeft = 200, boundsTop = 120, boundsRight = 400, boundsBottom = 180),
+            ),
+        )
+        val ctx = SafetyContext(observation = somObs)
+
+        // Unknown mark_id -> Block(RULE_INVALID_SOM_MARK).
+        val unknown = SafetyGateEngine.evaluate(AgentAction.TapSom(markId = 99), ctx)
+        assertTrue(unknown is SafetyDecision.Block)
+        assertEquals(SafetyGateEngine.RULE_INVALID_SOM_MARK, (unknown as SafetyDecision.Block).ruleId)
+
+        // Password-node intersection -> Block(RULE_PASSWORD_FIELD).
+        val onPwd = SafetyGateEngine.evaluate(AgentAction.TapSom(markId = 4), ctx)
+        assertTrue(onPwd is SafetyDecision.Block)
+        assertEquals(SafetyGateEngine.RULE_PASSWORD_FIELD, (onPwd as SafetyDecision.Block).ruleId)
+
+        // High-risk OCR text -> RequireConfirmation(HIGH).
+        val pay = SafetyGateEngine.evaluate(AgentAction.TapSom(markId = 2), ctx)
+        assertTrue(pay is SafetyDecision.RequireConfirmation)
+        assertEquals(RiskLevel.HIGH, (pay as SafetyDecision.RequireConfirmation).riskLevel)
+
+        // Blank OCR text with no labeled intersecting node -> RequireConfirmation(MEDIUM).
+        val blank = SafetyGateEngine.evaluate(AgentAction.TapSom(markId = 3), ctx)
+        assertTrue(blank is SafetyDecision.RequireConfirmation)
+        assertEquals(RiskLevel.MEDIUM, (blank as SafetyDecision.RequireConfirmation).riskLevel)
+
+        // Safe non-risky OCR text -> Allow.
+        val safe = SafetyGateEngine.evaluate(AgentAction.TapSom(markId = 1, label = "Continue"), ctx)
+        assertTrue(safe is SafetyDecision.Allow)
+    }
 }

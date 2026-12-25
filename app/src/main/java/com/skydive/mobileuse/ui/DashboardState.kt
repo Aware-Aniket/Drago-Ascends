@@ -9,6 +9,7 @@ import com.skydive.mobileuse.core.model.GesturePacing
 import com.skydive.mobileuse.core.model.ServerConfig
 import com.skydive.mobileuse.core.network.OllamaPingResult
 import com.skydive.mobileuse.orchestrator.OrchestratorSnapshot
+import com.skydive.mobileuse.overlay.CursorSpeed
 import com.skydive.mobileuse.overlay.OverlayVisualState
 import com.skydive.mobileuse.runtime.ActivityEntry
 
@@ -118,6 +119,7 @@ data class DashboardUiState(
     val apiKeyPromptNotice: String? = null,
     val expandDiagnosticsNonce: Int = 0,
     val pacing: GesturePacing = GesturePacing.SUPERVISED,
+    val cursorSpeed: CursorSpeed = CursorSpeed.DEFAULT,
     val pingState: PingUiState = PingUiState.Idle,
     val diagnostic: Phase1DiagnosticState = Phase1DiagnosticState(),
     val overlayLab: Phase2OverlayLabState = Phase2OverlayLabState(),

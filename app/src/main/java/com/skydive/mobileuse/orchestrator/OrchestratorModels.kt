@@ -22,6 +22,7 @@ enum class OrchestratorState(val label: String) {
     OBSERVING("OBSERVING"),
     THINKING("THINKING"),
     AWAITING_CONFIRMATION("AWAITING_CONFIRMATION"),
+    PAUSED_USER_OVERRIDE("PAUSED_USER_OVERRIDE"),
     EXECUTING("EXECUTING"),
     ERROR("ERROR"),
     ;
@@ -32,6 +33,7 @@ enum class OrchestratorState(val label: String) {
         OBSERVING -> OverlayVisualState.THINKING
         THINKING -> OverlayVisualState.THINKING
         AWAITING_CONFIRMATION -> OverlayVisualState.PAUSED
+        PAUSED_USER_OVERRIDE -> OverlayVisualState.PAUSED
         EXECUTING -> OverlayVisualState.ACTING
         ERROR -> OverlayVisualState.STOPPED
     }
@@ -91,6 +93,12 @@ data class CapturedPerception(
 
 interface PerceptionProvider {
     fun capture(visionModeEnabled: Boolean, sparseNodeThreshold: Int): CapturedPerception
+
+    suspend fun enrichWithSom(
+        captured: CapturedPerception,
+        visionModeEnabled: Boolean,
+        sparseNodeThreshold: Int,
+    ): CapturedPerception = captured
 }
 
 interface OrchestratorBrainPort {

@@ -43,6 +43,7 @@ import com.skydive.mobileuse.orchestrator.OrchestratorState
 import com.skydive.mobileuse.orchestrator.OrchestratorVoiceBridge
 import com.skydive.mobileuse.orchestrator.TraceLogger
 import com.skydive.mobileuse.orchestrator.VisualSettlePort
+import com.skydive.mobileuse.overlay.CursorSpeed
 import com.skydive.mobileuse.overlay.OverlayVisualState
 import com.skydive.mobileuse.safety.GateExecutionResult
 import com.skydive.mobileuse.safety.SafetyContext
@@ -82,6 +83,7 @@ data class RuntimeSettingsSnapshot(
     val cloudModelId: String = CloudApiPreset.DEFAULT.defaultModel,
     val hasApiKey: Boolean = false,
     val pacing: GesturePacing = GesturePacing.SUPERVISED,
+    val cursorSpeed: CursorSpeed = CursorSpeed.DEFAULT,
     val thinkEnabled: Boolean = false,
     val visionModeEnabled: Boolean = false,
     val speakReplies: Boolean = false,
@@ -562,6 +564,16 @@ class AgentRuntimeHolder private constructor(context: Context) {
         Log.d(TAG, "Continuous mid-task mode updated to ${mode.name}")
     }
 
+    fun setCursorSpeed(speed: CursorSpeed) {
+        _settings.update { it.copy(cursorSpeed = speed) }
+        prefs.edit().putString(KEY_CURSOR_SPEED, speed.name).apply()
+        Log.d(TAG, "Cursor speed updated to ${speed.name} (${speed.durationMs}ms)")
+    }
+
+    fun onExternalUserTouch(source: String) {
+        orchestrator.onExternalUserTouch(source)
+    }
+
     fun downloadOrVerifyVoskModel() {
         voiceEngine.downloadOrVerifyVoskModel()
     }
@@ -785,6 +797,9 @@ class AgentRuntimeHolder private constructor(context: Context) {
         val midTaskName = prefs.getString(KEY_CONTINUOUS_MID_TASK_MODE, ContinuousMidTaskMode.QUEUE.name)
         val continuousMidTaskMode = ContinuousMidTaskMode.entries.firstOrNull { it.name == midTaskName }
             ?: ContinuousMidTaskMode.QUEUE
+        val cursorSpeedName = prefs.getString(KEY_CURSOR_SPEED, CursorSpeed.DEFAULT.name)
+        val cursorSpeed = CursorSpeed.entries.firstOrNull { it.name == cursorSpeedName }
+            ?: CursorSpeed.DEFAULT
         return RuntimeSettingsSnapshot(
             providerMode = mode,
             localBaseUrl = localBase,
@@ -793,6 +808,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
             cloudModelId = cloudModel,
             hasApiKey = apiKeyStore.hasApiKey(),
             pacing = pacing,
+            cursorSpeed = cursorSpeed,
             speakReplies = speakReplies,
             continuousEngineMode = continuousEngineMode,
             cloudSttModelId = cloudSttModelId,
@@ -833,6 +849,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
         private const val KEY_VAD_SENSITIVITY = "cloud_stt_vad_sensitivity"
         private const val KEY_VOSK_SPEECH_GATE_ENABLED = "vosk_speech_gate_enabled"
         private const val KEY_CONTINUOUS_MID_TASK_MODE = "continuous_mid_task_mode"
+        private const val KEY_CURSOR_SPEED = "ghost_cursor_speed"
         private const val STOP_DEDUP_WINDOW_MS = 400L
 
         @Volatile
