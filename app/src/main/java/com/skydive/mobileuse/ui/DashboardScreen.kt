@@ -77,6 +77,7 @@ import com.skydive.mobileuse.audio.ContinuousEngineMode
 import com.skydive.mobileuse.audio.ContinuousMidTaskMode
 import com.skydive.mobileuse.audio.VadSensitivity
 import com.skydive.mobileuse.audio.VoicePhase
+import com.skydive.mobileuse.audio.VoiceState
 import com.skydive.mobileuse.audio.VoskModelStatus
 import com.skydive.mobileuse.capture.CaptureServiceState
 import com.skydive.mobileuse.capture.ScreenCaptureState
@@ -1354,10 +1355,28 @@ private fun Phase7OrchestratorCard(
                     value = voiceState.cloudSttModelId,
                     onValueChange = onCloudSttModelIdChanged,
                     label = { Text("Gemini STT Model ID") },
-                    placeholder = { Text("gemini-3.5-flash-lite") },
+                    placeholder = { Text(VoiceState.CLOUD_STT_LIVE_MODEL_ID) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        VoiceState.CLOUD_STT_LIVE_MODEL_ID,
+                        "gemini-3.5-transcribe-live",
+                        VoiceState.DEFAULT_REST_CLOUD_STT_MODEL_ID,
+                    ).forEach { preset ->
+                        FilterChip(
+                            selected = voiceState.cloudSttModelId == preset,
+                            onClick = { onCloudSttModelIdChanged(preset) },
+                            label = { Text(preset) },
+                        )
+                    }
+                }
                 Text(
                     text = "VAD Sensitivity (RMS threshold · applies live)",
                     style = MaterialTheme.typography.labelMedium,

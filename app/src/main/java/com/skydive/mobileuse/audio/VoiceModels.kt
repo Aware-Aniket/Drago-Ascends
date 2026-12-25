@@ -78,6 +78,8 @@ data class VoiceState(
     val lastError: String? = null,
 ) {
     companion object {
-        const val DEFAULT_CLOUD_STT_MODEL_ID = "gemini-3.5-flash-lite"
+        const val CLOUD_STT_LIVE_MODEL_ID = "gemini-transcribe-live-1"
+        const val DEFAULT_REST_CLOUD_STT_MODEL_ID = "gemini-3.5-flash-lite"
+        const val DEFAULT_CLOUD_STT_MODEL_ID = CLOUD_STT_LIVE_MODEL_ID
     }
 }
