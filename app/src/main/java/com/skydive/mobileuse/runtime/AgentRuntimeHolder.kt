@@ -8,7 +8,9 @@ import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.skydive.mobileuse.accessibility.GestureResult
 import com.skydive.mobileuse.audio.ContinuousEngineMode
+import com.skydive.mobileuse.audio.ContinuousMidTaskMode
 import com.skydive.mobileuse.audio.LocalVoiceEngine
 import com.skydive.mobileuse.audio.VadSensitivity
 import com.skydive.mobileuse.audio.VoiceClassification
@@ -19,6 +21,9 @@ import com.skydive.mobileuse.brain.BrainEvent
 import com.skydive.mobileuse.brain.BrainSessionConfig
 import com.skydive.mobileuse.brain.cloud.CloudOpenAiBrain
 import com.skydive.mobileuse.brain.laptop.LaptopOllamaBrain
+import com.skydive.mobileuse.capture.CaptureServiceState
+import com.skydive.mobileuse.capture.VisualSettleEvaluator
+import com.skydive.mobileuse.capture.VisualSettleResult
 import com.skydive.mobileuse.core.model.AgentAction
 import com.skydive.mobileuse.core.model.BrainProviderMode
 import com.skydive.mobileuse.core.model.CloudApiPreset
@@ -34,17 +39,21 @@ import com.skydive.mobileuse.orchestrator.OrchestratorBrainPort
 import com.skydive.mobileuse.orchestrator.OrchestratorConfig
 import com.skydive.mobileuse.orchestrator.OrchestratorOverlayBridge
 import com.skydive.mobileuse.orchestrator.OrchestratorSnapshot
+import com.skydive.mobileuse.orchestrator.OrchestratorState
 import com.skydive.mobileuse.orchestrator.OrchestratorVoiceBridge
 import com.skydive.mobileuse.orchestrator.TraceLogger
+import com.skydive.mobileuse.orchestrator.VisualSettlePort
 import com.skydive.mobileuse.overlay.OverlayVisualState
 import com.skydive.mobileuse.safety.GateExecutionResult
 import com.skydive.mobileuse.safety.SafetyContext
 import com.skydive.mobileuse.safety.SafetyGateEngine
 import com.skydive.mobileuse.service.MobileUseAccessibilityService
+import com.skydive.mobileuse.service.ScreenCaptureService
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,6 +65,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ActivityEntry(
     val timestampLabel: String,
@@ -79,6 +89,8 @@ data class RuntimeSettingsSnapshot(
     val continuousEngineMode: ContinuousEngineMode = ContinuousEngineMode.VOSK_STREAMING,
     val cloudSttModelId: String = VoiceState.DEFAULT_CLOUD_STT_MODEL_ID,
     val vadSensitivity: VadSensitivity = VadSensitivity.NORMAL,
+    val voskSpeechGateEnabled: Boolean = true,
+    val continuousMidTaskMode: ContinuousMidTaskMode = ContinuousMidTaskMode.QUEUE,
 )
 
 enum class HapticKind {
@@ -94,6 +106,10 @@ enum class HapticKind {
 object RuntimeLifecyclePolicy {
     fun shouldTearDownOnViewModelCleared(): Boolean = false
     fun shouldTearDownOnAccessibilityServiceDestroyed(): Boolean = true
+    fun shouldSteerInContinuousMode(
+        isRunning: Boolean,
+        mode: ContinuousMidTaskMode,
+    ): Boolean = isRunning && mode == ContinuousMidTaskMode.STEER
 }
 
 /**
@@ -225,6 +241,25 @@ class AgentRuntimeHolder private constructor(context: Context) {
                     }
                 }
             }
+
+            override suspend fun resetStuckTouch(): GestureResult {
+                val service = MobileUseAccessibilityService.instance
+                    ?: return GestureResult.Failure("resetStuckTouch", "Accessibility service not bound")
+                val obs = service.capturePrunedTree(logOutput = false)?.observation
+                val resetCtx = SafetyContext(
+                    observation = obs,
+                    isCaptureSecureOrHidden = ScreenCaptureService.state.value.isContentSecureOrHidden,
+                )
+                if (orchestrator.state.value.state == OrchestratorState.AWAITING_CONFIRMATION ||
+                    !SafetyGateEngine.canAutoResetStuckTouch(resetCtx)
+                ) {
+                    return GestureResult.Failure(
+                        "resetStuckTouch",
+                        "Skipped by safety gate (secure/blocked screen or active confirmation modal)",
+                    )
+                }
+                return service.gestureExecutor.resetStuckTouch()
+            }
         },
         overlayBridge = object : OrchestratorOverlayBridge {
             override fun setVisualState(state: OverlayVisualState) {
@@ -256,6 +291,57 @@ class AgentRuntimeHolder private constructor(context: Context) {
             override fun isContinuousVoiceActive(): Boolean = voiceEngine.state.value.continuousMode
         },
         traceLogger = traceLogger,
+        visualSettlePort = object : VisualSettlePort {
+            override suspend fun awaitVisualSettle(
+                tapNormX: Float?,
+                tapNormY: Float?,
+                baselineFingerprint: Long,
+                timeoutMs: Long,
+                cancelSignal: CompletableDeferred<Boolean>?,
+            ): VisualSettleResult? {
+                if (ScreenCaptureService.state.value.serviceState != CaptureServiceState.ACTIVE) {
+                    return null
+                }
+                val startMs = SystemClock.elapsedRealtime()
+                ScreenCaptureService.activeRoiTarget =
+                    if (tapNormX != null && tapNormY != null) tapNormX to tapNormY else null
+                try {
+                    val baseSig = ScreenCaptureService.latestSignature.value?.takeIf { !it.isBlackFrame }
+                    val evaluator = VisualSettleEvaluator(
+                        baselineTreeFingerprint = baselineFingerprint,
+                        baselineDHash = baseSig?.dHash64,
+                        baselineRoiLuma = baseSig?.roiLuma,
+                        maxTimeoutMs = timeoutMs,
+                    )
+                    while (true) {
+                        if (cancelSignal?.isCompleted == true) return null
+                        val steered = withTimeoutOrNull(VisualSettleEvaluator.POLL_INTERVAL_MS) {
+                            cancelSignal?.await() ?: false
+                        } == true
+                        if (steered || cancelSignal?.isCompleted == true) return null
+                        if (ScreenCaptureService.state.value.serviceState != CaptureServiceState.ACTIVE) {
+                            return null
+                        }
+                        val elapsed = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+                        val currentFp = MobileUseAccessibilityService.instance
+                            ?.capturePrunedTree(logOutput = false)
+                            ?.observation
+                            ?.let { MobileUseOrchestrator.computeScreenFingerprint(it) }
+                            ?: baselineFingerprint
+                        val sig = ScreenCaptureService.latestSignature.value?.takeIf { !it.isBlackFrame }
+                        val result = evaluator.onSample(
+                            elapsedMs = elapsed,
+                            currentTreeFingerprint = currentFp,
+                            currentDHash = sig?.dHash64,
+                            currentRoiLuma = sig?.roiLuma,
+                        )
+                        if (result != null) return result
+                    }
+                } finally {
+                    ScreenCaptureService.activeRoiTarget = null
+                }
+            }
+        },
         onTaskCompletedHaptic = { performHaptic(HapticKind.CLICK) },
     )
 
@@ -265,6 +351,8 @@ class AgentRuntimeHolder private constructor(context: Context) {
         voiceEngine.setTtsMuted(!_settings.value.speakReplies)
         voiceEngine.setCloudSttModelId(_settings.value.cloudSttModelId)
         voiceEngine.setVadSensitivity(_settings.value.vadSensitivity)
+        voiceEngine.setVoskSpeechGateEnabled(_settings.value.voskSpeechGateEnabled)
+        voiceEngine.setContinuousMidTaskMode(_settings.value.continuousMidTaskMode)
         voiceEngine.setContinuousEngineMode(_settings.value.continuousEngineMode)
         voiceEngine.refreshCloudSttApiKeyStatus()
         runtimeScope.launch {
@@ -460,6 +548,20 @@ class AgentRuntimeHolder private constructor(context: Context) {
         Log.d(TAG, "VAD sensitivity updated to ${sensitivity.name} (thr=${sensitivity.rmsThreshold})")
     }
 
+    fun setVoskSpeechGateEnabled(enabled: Boolean) {
+        _settings.update { it.copy(voskSpeechGateEnabled = enabled) }
+        prefs.edit().putBoolean(KEY_VOSK_SPEECH_GATE_ENABLED, enabled).apply()
+        voiceEngine.setVoskSpeechGateEnabled(enabled)
+        Log.d(TAG, "Vosk speech-presence gate updated to $enabled")
+    }
+
+    fun setContinuousMidTaskMode(mode: ContinuousMidTaskMode) {
+        _settings.update { it.copy(continuousMidTaskMode = mode) }
+        prefs.edit().putString(KEY_CONTINUOUS_MID_TASK_MODE, mode.name).apply()
+        voiceEngine.setContinuousMidTaskMode(mode)
+        Log.d(TAG, "Continuous mid-task mode updated to ${mode.name}")
+    }
+
     fun downloadOrVerifyVoskModel() {
         voiceEngine.downloadOrVerifyVoskModel()
     }
@@ -579,7 +681,15 @@ class AgentRuntimeHolder private constructor(context: Context) {
         recordRecentActivity("Voice command", transcript, "USER")
         when {
             voiceEngine.state.value.continuousMode ->
-                orchestrator.enqueueOrStartCommand(transcript, buildOrchestratorConfig())
+                if (RuntimeLifecyclePolicy.shouldSteerInContinuousMode(
+                        isRunning = orchestrator.state.value.isRunning,
+                        mode = _settings.value.continuousMidTaskMode,
+                    )
+                ) {
+                    orchestrator.steerTask(transcript)
+                } else {
+                    orchestrator.enqueueOrStartCommand(transcript, buildOrchestratorConfig())
+                }
             orchestrator.state.value.isRunning ->
                 orchestrator.steerTask(transcript)
             useOrchestrator ->
@@ -671,6 +781,10 @@ class AgentRuntimeHolder private constructor(context: Context) {
         val vadName = prefs.getString(KEY_VAD_SENSITIVITY, VadSensitivity.NORMAL.name)
         val vadSensitivity = VadSensitivity.entries.firstOrNull { it.name == vadName }
             ?: VadSensitivity.NORMAL
+        val voskSpeechGateEnabled = prefs.getBoolean(KEY_VOSK_SPEECH_GATE_ENABLED, true)
+        val midTaskName = prefs.getString(KEY_CONTINUOUS_MID_TASK_MODE, ContinuousMidTaskMode.QUEUE.name)
+        val continuousMidTaskMode = ContinuousMidTaskMode.entries.firstOrNull { it.name == midTaskName }
+            ?: ContinuousMidTaskMode.QUEUE
         return RuntimeSettingsSnapshot(
             providerMode = mode,
             localBaseUrl = localBase,
@@ -683,6 +797,8 @@ class AgentRuntimeHolder private constructor(context: Context) {
             continuousEngineMode = continuousEngineMode,
             cloudSttModelId = cloudSttModelId,
             vadSensitivity = vadSensitivity,
+            voskSpeechGateEnabled = voskSpeechGateEnabled,
+            continuousMidTaskMode = continuousMidTaskMode,
         )
     }
 
@@ -715,6 +831,8 @@ class AgentRuntimeHolder private constructor(context: Context) {
         private const val KEY_CONTINUOUS_ENGINE_MODE = "continuous_voice_engine_mode"
         private const val KEY_CLOUD_STT_MODEL_ID = "cloud_stt_model_id"
         private const val KEY_VAD_SENSITIVITY = "cloud_stt_vad_sensitivity"
+        private const val KEY_VOSK_SPEECH_GATE_ENABLED = "vosk_speech_gate_enabled"
+        private const val KEY_CONTINUOUS_MID_TASK_MODE = "continuous_mid_task_mode"
         private const val STOP_DEDUP_WINDOW_MS = 400L
 
         @Volatile

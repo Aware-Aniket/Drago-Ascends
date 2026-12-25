@@ -93,10 +93,18 @@ class StreamingVoskVoiceEngine(
     private var vadThresholdRms: Double = EnergyVadSegmenter.DEFAULT_SPEECH_RMS_THRESHOLD
 
     @Volatile
+    private var voskSpeechGateEnabled: Boolean = true
+
+    @Volatile
     private var activeVadSegmenter: EnergyVadSegmenter? = null
 
     val isRunning: Boolean
         get() = activeSession?.let { !it.stopRequested.get() && it.exited.count > 0L } == true
+
+    fun setVoskSpeechGateEnabled(enabled: Boolean) {
+        voskSpeechGateEnabled = enabled
+        Log.d(TAG, "CLOUD_VAD Vosk speech-presence gate enabled=$enabled")
+    }
 
     fun setVadThreshold(thresholdRms: Double) {
         val safe = thresholdRms.coerceAtLeast(1.0)
@@ -462,12 +470,13 @@ class StreamingVoskVoiceEngine(
                         val forward = shouldForwardCloudUtterance(
                             guardActive = guardRecognizer != null,
                             voskSawWords = voskHeardAnySpeechThisUtterance,
+                            gateEnabled = voskSpeechGateEnabled,
                         )
                         voskHeardAnySpeechThisUtterance = false
                         if (forward) {
                             onUtteranceCaptured(utterancePcm)
                         } else {
-                            Log.d(TAG, "CLOUD_VAD skipped non-speech noise (voskSawWords=false, pcmBytes=${utterancePcm.size})")
+                            Log.d(TAG, "CLOUD_VAD skipped non-speech noise (voskSawWords=false, gateEnabled=true, pcmBytes=${utterancePcm.size})")
                         }
                     }
                     continue
@@ -643,7 +652,10 @@ class StreamingVoskVoiceEngine(
         private const val VAD_LOG_INTERVAL_MS = 1000L
         private const val JOIN_TIMEOUT_MS = 2500L
 
-        fun shouldForwardCloudUtterance(guardActive: Boolean, voskSawWords: Boolean): Boolean =
-            !guardActive || voskSawWords
+        fun shouldForwardCloudUtterance(
+            guardActive: Boolean,
+            voskSawWords: Boolean,
+            gateEnabled: Boolean = true,
+        ): Boolean = !guardActive || !gateEnabled || voskSawWords
     }
 }

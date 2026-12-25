@@ -173,6 +173,21 @@ object SafetyGateEngine {
         return SafetyDecision.Allow(reason = "Passed all synchronous safety checks")
     }
 
+    /**
+     * Guard for automatic (non-user-initiated) 2-finger stuck-touch recovery gestures.
+     * Refuses to dispatch while FLAG_SECURE / hidden content is active or while a blocked
+     * package or activity is in the foreground.
+     */
+    fun canAutoResetStuckTouch(context: SafetyContext): Boolean {
+        val obs = context.observation
+        if (context.isCaptureSecureOrHidden || obs?.isContentSecureOrHidden == true) {
+            return false
+        }
+        val pkg = obs?.packageName?.trim()?.lowercase().orEmpty()
+        val activity = obs?.activityName?.trim()?.lowercase().orEmpty()
+        return checkBlockedPackageOrActivity(pkg, activity) == null
+    }
+
     private fun isEscapeHatchAction(action: AgentAction): Boolean = when (action) {
         is AgentAction.Done,
         is AgentAction.Wait,

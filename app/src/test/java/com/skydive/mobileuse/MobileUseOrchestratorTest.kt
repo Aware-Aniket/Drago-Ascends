@@ -23,6 +23,7 @@ import com.skydive.mobileuse.orchestrator.TraceLogger
 import com.skydive.mobileuse.overlay.OverlayVisualState
 import com.skydive.mobileuse.safety.GateExecutionResult
 import com.skydive.mobileuse.safety.SafetyContext
+import com.skydive.mobileuse.safety.SafetyGateEngine
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
@@ -944,6 +945,187 @@ class MobileUseOrchestratorTest {
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun twoConsecutivePostActionNoOpsTriggerAutoResetStuckTouchAndStopCleanly() = runBlocking {
+        val tempDir: File = Files.createTempDirectory("orch_stuck_reset").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            var resetCalls = 0
+            val trace = TraceLogger(tempDir)
+            // Vary screen package so the anti-loop fingerprint breaker doesn't mask the visual-settle no-op reset.
+            val brain = FakeBrain { idx, _ ->
+                listOf(BrainEvent.ActionProposed(AgentAction.TapNode(1, "Submit $idx")))
+            }
+            val settlePort = object : com.skydive.mobileuse.orchestrator.VisualSettlePort {
+                override suspend fun awaitVisualSettle(
+                    tapNormX: Float?,
+                    tapNormY: Float?,
+                    baselineFingerprint: Long,
+                    timeoutMs: Long,
+                    cancelSignal: CompletableDeferred<Boolean>?,
+                ): com.skydive.mobileuse.capture.VisualSettleResult =
+                    com.skydive.mobileuse.capture.VisualSettleResult(
+                        outcome = com.skydive.mobileuse.capture.VisualSettleOutcome.POST_ACTION_NO_OP,
+                        elapsedMs = 600L,
+                        reason = "Simulated no visual change",
+                    )
+            }
+            val orch = MobileUseOrchestrator(
+                scope = scope,
+                perceptionProvider = object : PerceptionProvider {
+                    override fun capture(visionModeEnabled: Boolean, sparseNodeThreshold: Int) =
+                        obs("com.example.step${brain.turnIndex}")
+                },
+                brainPort = brain,
+                actionRunner = object : OrchestratorActionRunner {
+                    override suspend fun executeChecked(action: AgentAction, context: SafetyContext): GateExecutionResult =
+                        GateExecutionResult.Executed(SafetyDecision.Allow(), GestureResult.Success("dispatchGesture"))
+
+                    override suspend fun resetStuckTouch(): GestureResult {
+                        resetCalls += 1
+                        return GestureResult.Success("dispatchGesture (2-finger reset)")
+                    }
+                },
+                overlayBridge = FakeOverlay(),
+                voiceBridge = FakeVoice(),
+                traceLogger = trace,
+                visualSettlePort = settlePort,
+                logger = {},
+            )
+
+            orch.startTask("Submit form", OrchestratorConfig(pacingMs = 1200L, maxSteps = 10, speakReplies = false))
+            awaitState(orch, OrchestratorState.IDLE)
+            kotlinx.coroutines.delay(30)
+
+            assertEquals("Expected auto resetStuckTouch after 2 POST_ACTION_NO_OPs", 1, resetCalls)
+            assertEquals("Must stop without burning a 3rd LLM call", 2, brain.turnIndex)
+            assertEquals(MobileUseOrchestrator.STUCK_TOUCH_RESET_MESSAGE, orch.state.value.lastActionSummary)
+            val traceLines = trace.currentTraceFile()!!.readLines()
+            assertTrue(traceLines.any { it.contains("\"STUCK_TOUCH_RESET\"") })
+            orch.destroy()
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun autoResetStuckTouchIsSkippedOnFlagSecureAndBlockedPackageScreens() = runBlocking {
+        // Direct helper check on SafetyGateEngine.
+        assertTrue(SafetyGateEngine.canAutoResetStuckTouch(SafetyContext(observation = obs("com.android.settings").observation)))
+        assertTrue(!SafetyGateEngine.canAutoResetStuckTouch(SafetyContext(observation = obs("com.android.settings").observation, isCaptureSecureOrHidden = true)))
+        assertTrue(!SafetyGateEngine.canAutoResetStuckTouch(SafetyContext(observation = obs("com.phonepe.app").observation)))
+        assertTrue(
+            !SafetyGateEngine.canAutoResetStuckTouch(
+                SafetyContext(
+                    observation = obs("com.android.settings").observation.copy(
+                        activityName = "com.android.settings.accessibility.AccessibilitySettings",
+                    ),
+                ),
+            ),
+        )
+
+        val cases = listOf(
+            "FLAG_SECURE" to CapturedPerception(
+                observation = obs("com.example.secure").observation.copy(isContentSecureOrHidden = true),
+                isCaptureSecureOrHidden = true,
+            ),
+            "BLOCKED_PACKAGE" to obs("com.phonepe.app"),
+        )
+        for ((label, unsafePerception) in cases) {
+            val tempDir: File = Files.createTempDirectory("orch_stuck_skip_$label").toFile()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                var resetCalls = 0
+                val captions = mutableListOf<String>()
+                val trace = TraceLogger(tempDir)
+                val brain = FakeBrain { idx, _ ->
+                    listOf(BrainEvent.ActionProposed(AgentAction.TapNode(1, "Submit $idx")))
+                }
+                val settlePort = object : com.skydive.mobileuse.orchestrator.VisualSettlePort {
+                    override suspend fun awaitVisualSettle(
+                        tapNormX: Float?,
+                        tapNormY: Float?,
+                        baselineFingerprint: Long,
+                        timeoutMs: Long,
+                        cancelSignal: CompletableDeferred<Boolean>?,
+                    ): com.skydive.mobileuse.capture.VisualSettleResult =
+                        com.skydive.mobileuse.capture.VisualSettleResult(
+                            outcome = com.skydive.mobileuse.capture.VisualSettleOutcome.POST_ACTION_NO_OP,
+                            elapsedMs = 600L,
+                            reason = "Simulated no visual change",
+                        )
+                }
+                var captureCount = 0
+                val orch = MobileUseOrchestrator(
+                    scope = scope,
+                    perceptionProvider = object : PerceptionProvider {
+                        override fun capture(visionModeEnabled: Boolean, sparseNodeThreshold: Int): CapturedPerception {
+                            captureCount += 1
+                            // First two turns run on distinct normal screens; post-settle check hits unsafe screen.
+                            return if (captureCount <= 2) {
+                                obs("com.example.step$captureCount")
+                            } else {
+                                unsafePerception
+                            }
+                        }
+                    },
+                    brainPort = brain,
+                    actionRunner = object : OrchestratorActionRunner {
+                        override suspend fun executeChecked(action: AgentAction, context: SafetyContext): GateExecutionResult =
+                            GateExecutionResult.Executed(SafetyDecision.Allow(), GestureResult.Success("dispatchGesture"))
+
+                        override suspend fun resetStuckTouch(): GestureResult {
+                            resetCalls += 1
+                            return GestureResult.Success("dispatchGesture (2-finger reset)")
+                        }
+                    },
+                    overlayBridge = object : OrchestratorOverlayBridge {
+                        override fun setVisualState(state: OverlayVisualState) = Unit
+                        override fun showCircle(normX: Float, normY: Float, label: String?) = Unit
+                        override fun showTapRipple(normX: Float, normY: Float) = Unit
+                        override fun showCaption(text: String) { captions += text }
+                        override fun clearAnnotations() = Unit
+                        override fun dismissConfirmation(reason: String) = Unit
+                    },
+                    voiceBridge = FakeVoice(),
+                    traceLogger = trace,
+                    visualSettlePort = settlePort,
+                    logger = {},
+                )
+
+                orch.startTask("Submit form", OrchestratorConfig(pacingMs = 1200L, maxSteps = 10, speakReplies = false))
+                awaitState(orch, OrchestratorState.IDLE)
+                kotlinx.coroutines.delay(30)
+
+                assertEquals("[$label] Expected auto resetStuckTouch to be skipped", 0, resetCalls)
+                assertEquals("[$label] Must stop cleanly without a 3rd LLM call", 2, brain.turnIndex)
+                assertEquals(
+                    "[$label] Expected safe stop summary",
+                    MobileUseOrchestrator.STUCK_TOUCH_RESET_SKIPPED_MESSAGE,
+                    orch.state.value.lastActionSummary,
+                )
+                assertTrue(
+                    "[$label] Expected safe stop caption, got $captions",
+                    captions.contains(MobileUseOrchestrator.STUCK_TOUCH_RESET_SKIPPED_MESSAGE),
+                )
+                val traceLines = trace.currentTraceFile()!!.readLines()
+                assertTrue(
+                    "[$label] Expected STUCK_TOUCH_RESET_SKIPPED_SAFETY trace event",
+                    traceLines.any { it.contains("\"STUCK_TOUCH_RESET_SKIPPED_SAFETY\"") },
+                )
+                assertTrue(
+                    "[$label] Must NOT record STUCK_TOUCH_RESET",
+                    traceLines.none { it.contains("\"STUCK_TOUCH_RESET\"") },
+                )
+                orch.destroy()
+            } finally {
+                scope.cancel()
+                tempDir.deleteRecursively()
+            }
         }
     }
 }

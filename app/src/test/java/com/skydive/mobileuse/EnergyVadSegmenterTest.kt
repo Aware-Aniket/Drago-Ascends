@@ -1,9 +1,12 @@
 package com.skydive.mobileuse
 
+import com.skydive.mobileuse.audio.ContinuousMidTaskMode
 import com.skydive.mobileuse.audio.EnergyVadSegmenter
 import com.skydive.mobileuse.audio.EnergyVadSegmenter.VadEvent
 import com.skydive.mobileuse.audio.StreamingVoskVoiceEngine
 import com.skydive.mobileuse.audio.VadSensitivity
+import com.skydive.mobileuse.audio.VoiceState
+import com.skydive.mobileuse.runtime.RuntimeLifecyclePolicy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
@@ -38,10 +41,18 @@ class EnergyVadSegmenterTest {
         assertEquals(220.0, VadSensitivity.NORMAL.rmsThreshold, 0.001)
         assertEquals(350.0, VadSensitivity.HIGH.rmsThreshold, 0.001)
 
-        // When Vosk guard is active, require recognized words; when absent, fall back to VAD.
-        assertFalse(StreamingVoskVoiceEngine.shouldForwardCloudUtterance(guardActive = true, voskSawWords = false))
-        assertTrue(StreamingVoskVoiceEngine.shouldForwardCloudUtterance(guardActive = true, voskSawWords = true))
-        assertTrue(StreamingVoskVoiceEngine.shouldForwardCloudUtterance(guardActive = false, voskSawWords = false))
+        // When Vosk guard is active, require recognized words unless user turned speech gate OFF.
+        assertFalse(StreamingVoskVoiceEngine.shouldForwardCloudUtterance(guardActive = true, voskSawWords = false, gateEnabled = true))
+        assertTrue(StreamingVoskVoiceEngine.shouldForwardCloudUtterance(guardActive = true, voskSawWords = true, gateEnabled = true))
+        assertTrue(StreamingVoskVoiceEngine.shouldForwardCloudUtterance(guardActive = true, voskSawWords = false, gateEnabled = false))
+        assertTrue(StreamingVoskVoiceEngine.shouldForwardCloudUtterance(guardActive = false, voskSawWords = false, gateEnabled = true))
+
+        // Issue #6 quick-win defaults and mid-task routing policy.
+        assertTrue(VoiceState().voskSpeechGateEnabled)
+        assertEquals(ContinuousMidTaskMode.QUEUE, VoiceState().continuousMidTaskMode)
+        assertFalse(RuntimeLifecyclePolicy.shouldSteerInContinuousMode(isRunning = true, mode = ContinuousMidTaskMode.QUEUE))
+        assertTrue(RuntimeLifecyclePolicy.shouldSteerInContinuousMode(isRunning = true, mode = ContinuousMidTaskMode.STEER))
+        assertFalse(RuntimeLifecyclePolicy.shouldSteerInContinuousMode(isRunning = false, mode = ContinuousMidTaskMode.STEER))
     }
 
     @Test

@@ -12,6 +12,7 @@ import android.service.quicksettings.TileService
 import android.util.Log
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import com.skydive.mobileuse.MainActivity
 import com.skydive.mobileuse.R
 import com.skydive.mobileuse.audio.VoicePhase

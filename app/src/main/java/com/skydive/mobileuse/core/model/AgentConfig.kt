@@ -38,7 +38,12 @@ data class CloudApiPreset(
             CloudApiPreset(
                 label = "Gemini",
                 baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
-                defaultModel = "gemini-2.5-flash",
+                defaultModel = "gemini-3.5-flash-lite",
+            ),
+            CloudApiPreset(
+                label = "Adaption",
+                baseUrl = "https://api.prod.adaptionlabs.ai/api/v1",
+                defaultModel = "qwen4-35b-a3b",
             ),
             CloudApiPreset(
                 label = "OpenRouter",

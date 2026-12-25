@@ -1,6 +1,8 @@
 package com.skydive.mobileuse.orchestrator
 
+import com.skydive.mobileuse.accessibility.GestureResult
 import com.skydive.mobileuse.brain.BrainEvent
+import com.skydive.mobileuse.capture.VisualSettleResult
 import com.skydive.mobileuse.core.model.AgentAction
 import com.skydive.mobileuse.core.model.BrainProviderMode
 import com.skydive.mobileuse.core.model.GesturePacing
@@ -11,6 +13,7 @@ import com.skydive.mobileuse.overlay.OverlayVisualState
 import com.skydive.mobileuse.safety.ConfirmationOutcome
 import com.skydive.mobileuse.safety.GateExecutionResult
 import com.skydive.mobileuse.safety.SafetyContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 
 enum class OrchestratorState(val label: String) {
@@ -102,6 +105,23 @@ interface OrchestratorActionRunner {
         action: AgentAction,
         context: SafetyContext,
     ): GateExecutionResult
+
+    suspend fun resetStuckTouch(): GestureResult = GestureResult.Success("noop")
+}
+
+interface VisualSettlePort {
+    /**
+     * Waits for the screen to visually settle after a gesture completes.
+     * Returns `null` when screen capture is inactive (caller falls back to `pacingMs`)
+     * or when interrupted by [cancelSignal] (steering/stop).
+     */
+    suspend fun awaitVisualSettle(
+        tapNormX: Float?,
+        tapNormY: Float?,
+        baselineFingerprint: Long,
+        timeoutMs: Long = 900L,
+        cancelSignal: CompletableDeferred<Boolean>?,
+    ): VisualSettleResult?
 }
 
 interface OrchestratorOverlayBridge {

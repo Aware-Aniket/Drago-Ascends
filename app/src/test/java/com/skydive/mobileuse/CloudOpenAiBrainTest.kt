@@ -4,6 +4,7 @@ import com.skydive.mobileuse.brain.BrainEvent
 import com.skydive.mobileuse.brain.BrainSessionConfig
 import com.skydive.mobileuse.brain.cloud.CloudOpenAiBrain
 import com.skydive.mobileuse.core.model.AgentAction
+import com.skydive.mobileuse.core.model.CloudApiPreset
 import com.skydive.mobileuse.core.model.EncodedScreenshotMeta
 import com.skydive.mobileuse.core.model.ScreenObservation
 import com.skydive.mobileuse.core.model.UiNodeSnapshot
@@ -150,6 +151,9 @@ class CloudOpenAiBrainTest {
 
             val req2 = server.takeRequest()
             val body2 = Json.parseToJsonElement(req2.body.readUtf8()).jsonObject
+            // Static system prompt + tool schema prefix must stay identical across turns for Adaption caching.
+            assertEquals(body1["tools"], body2["tools"])
+            assertEquals(body1["messages"]!!.jsonArray[0], body2["messages"]!!.jsonArray[0])
             val msgs2 = body2["messages"]!!.jsonArray
             val assistantRecord = msgs2.firstOrNull {
                 (it.jsonObject["role"] as? JsonPrimitive)?.content == "assistant"
@@ -237,5 +241,20 @@ class CloudOpenAiBrainTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun includesAdaptionPresetAndUpdatedGeminiDefault() {
+        val gemini = CloudApiPreset.PRESETS.first { it.label == "Gemini" }
+        assertEquals("gemini-3.5-flash-lite", gemini.defaultModel)
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/openai", gemini.baseUrl)
+
+        val adaption = CloudApiPreset.PRESETS.first { it.label == "Adaption" }
+        assertEquals("https://api.prod.adaptionlabs.ai/api/v1", adaption.baseUrl)
+        assertEquals("qwen4-35b-a3b", adaption.defaultModel)
+        assertEquals(
+            "https://api.prod.adaptionlabs.ai/api/v1/chat/completions",
+            CloudOpenAiBrain.buildChatCompletionsUrl(adaption.baseUrl).getOrThrow().toString(),
+        )
     }
 }

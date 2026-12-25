@@ -162,6 +162,8 @@ class MainActivity : ComponentActivity() {
                     onContinuousEngineModeSelected = viewModel::onContinuousEngineModeSelected,
                     onCloudSttModelIdChanged = viewModel::onCloudSttModelIdChanged,
                     onVadSensitivitySelected = viewModel::onVadSensitivitySelected,
+                    onVoskSpeechGateToggled = viewModel::onVoskSpeechGateToggled,
+                    onContinuousMidTaskModeSelected = viewModel::onContinuousMidTaskModeSelected,
                     onOpenDiagnosticsForApiKey = viewModel::onOpenDiagnosticsForApiKey,
                     onDownloadVoskModel = viewModel::onDownloadVoskModel,
                     onClearOrchestratorQueue = viewModel::clearOrchestratorQueue,

@@ -15,6 +15,11 @@ enum class VadSensitivity(
     HIGH("High (350)", 350.0),
 }
 
+enum class ContinuousMidTaskMode(val label: String) {
+    QUEUE("Queue commands"),
+    STEER("Steer immediately"),
+}
+
 enum class VoskModelStatus(val label: String) {
     MISSING("Model missing"),
     DOWNLOADING("Downloading"),
@@ -57,6 +62,8 @@ data class VoiceState(
     val cloudSttStopGuardActive: Boolean = false,
     val cloudSttStatusNotice: String? = null,
     val vadSensitivity: VadSensitivity = VadSensitivity.NORMAL,
+    val voskSpeechGateEnabled: Boolean = true,
+    val continuousMidTaskMode: ContinuousMidTaskMode = ContinuousMidTaskMode.QUEUE,
     val cloudSttLastRms: Double = 0.0,
     val cloudSttPeakRms: Double = 0.0,
     val suppressedForTts: Boolean = false,
