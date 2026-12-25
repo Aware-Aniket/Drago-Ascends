@@ -39,6 +39,7 @@ import com.skydive.mobileuse.orchestrator.OrchestratorBrainPort
 import com.skydive.mobileuse.orchestrator.OrchestratorConfig
 import com.skydive.mobileuse.orchestrator.OrchestratorOverlayBridge
 import com.skydive.mobileuse.orchestrator.OrchestratorSnapshot
+import com.skydive.mobileuse.orchestrator.OrchestratorState
 import com.skydive.mobileuse.orchestrator.OrchestratorVoiceBridge
 import com.skydive.mobileuse.orchestrator.TraceLogger
 import com.skydive.mobileuse.orchestrator.VisualSettlePort
@@ -244,6 +245,19 @@ class AgentRuntimeHolder private constructor(context: Context) {
             override suspend fun resetStuckTouch(): GestureResult {
                 val service = MobileUseAccessibilityService.instance
                     ?: return GestureResult.Failure("resetStuckTouch", "Accessibility service not bound")
+                val obs = service.capturePrunedTree(logOutput = false)?.observation
+                val resetCtx = SafetyContext(
+                    observation = obs,
+                    isCaptureSecureOrHidden = ScreenCaptureService.state.value.isContentSecureOrHidden,
+                )
+                if (orchestrator.state.value.state == OrchestratorState.AWAITING_CONFIRMATION ||
+                    !SafetyGateEngine.canAutoResetStuckTouch(resetCtx)
+                ) {
+                    return GestureResult.Failure(
+                        "resetStuckTouch",
+                        "Skipped by safety gate (secure/blocked screen or active confirmation modal)",
+                    )
+                }
                 return service.gestureExecutor.resetStuckTouch()
             }
         },

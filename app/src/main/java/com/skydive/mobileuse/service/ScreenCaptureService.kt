@@ -347,7 +347,7 @@ class ScreenCaptureService : Service() {
         if (decision.reason == FrameEmitReason.SKIP_BLACK_FRAME) {
             if (!pausedByBlackFrame) {
                 Log.w(TAG, "Black frame detected (>60% luma < 2); pausing frame transmission (FLAG_SECURE guard)")
-                updateNotification("Paused — black/secure frame detected")
+                updateNotification("Paused — black or secure frame")
             }
             pausedByBlackFrame = true
             isContentSecureOrHidden = true
@@ -367,7 +367,7 @@ class ScreenCaptureService : Service() {
                     framesSkippedBlack = current.framesSkippedBlack + 1L,
                     lastDiffScore = 0f,
                     lastEmitReason = FrameEmitReason.SKIP_BLACK_FRAME,
-                    statusMessage = "Paused — black/secure frame detected",
+                    statusMessage = "Paused — black or secure frame",
                 )
             }
             return

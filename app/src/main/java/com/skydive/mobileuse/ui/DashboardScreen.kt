@@ -177,7 +177,7 @@ fun DashboardScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Skydive",
+                            text = "Drago Ascends",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -1083,6 +1083,11 @@ private fun BrainProviderCard(
                     )
                 }
             }
+            Text(
+                text = "Screen text/images are sent to the selected cloud provider.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             OutlinedTextField(
                 value = uiState.cloudBaseUrl,
@@ -1375,6 +1380,11 @@ private fun Phase7OrchestratorCard(
                         },
                     )
                 }
+                Text(
+                    text = "OFF sends ambient sound to cloud STT.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(
                     text = "RMS: ${"%.0f".format(voiceState.cloudSttLastRms)} · Peak: ${"%.0f".format(voiceState.cloudSttPeakRms)} · Thr: ${"%.0f".format(voiceState.vadSensitivity.rmsThreshold)} · VAD: ${if (voiceState.cloudSttVadSpeaking) "SPEAKING" else "idle"}",
                     style = MaterialTheme.typography.labelMedium,

@@ -625,6 +625,42 @@ class MobileUseOrchestrator(
                                 logger("Visual settle POST_ACTION_NO_OP #$consecutiveNoOpCount (${settleResult.elapsedMs}ms): ${settleResult.reason}")
                                 if (consecutiveNoOpCount >= MAX_CONSECUTIVE_NO_OPS) {
                                     consecutiveNoOpCount = 0
+                                    val modalActive = _state.value.state == OrchestratorState.AWAITING_CONFIRMATION
+                                    val latestPerception = perceptionProvider.capture(
+                                        visionModeEnabled = false,
+                                        sparseNodeThreshold = config.sparseNodeThreshold,
+                                    )
+                                    val resetContext = SafetyContext(
+                                        observation = latestPerception.observation,
+                                        isCaptureSecureOrHidden = latestPerception.isCaptureSecureOrHidden ||
+                                            perception.isCaptureSecureOrHidden,
+                                        previousPackageName = previousPackage,
+                                        userGoalText = activeGoal,
+                                    )
+                                    val canAutoReset = !modalActive &&
+                                        SafetyGateEngine.canAutoResetStuckTouch(safetyContext) &&
+                                        SafetyGateEngine.canAutoResetStuckTouch(resetContext)
+                                    if (!canAutoReset) {
+                                        val skipDetail = if (modalActive) {
+                                            "Skipped auto resetStuckTouch: confirmation modal active"
+                                        } else {
+                                            "Skipped auto resetStuckTouch: FLAG_SECURE or blocked package/activity"
+                                        }
+                                        recordTrace(
+                                            eventType = "STUCK_TOUCH_RESET_SKIPPED_SAFETY",
+                                            state = OrchestratorState.IDLE.name,
+                                            packageName = latestPerception.observation.packageName ?: obs.packageName,
+                                            actionSummary = actionSummary,
+                                            detail = skipDetail,
+                                        )
+                                        _state.update { it.copy(lastActionSummary = STUCK_TOUCH_RESET_SKIPPED_MESSAGE) }
+                                        overlayBridge.showCaption(STUCK_TOUCH_RESET_SKIPPED_MESSAGE)
+                                        if (config.speakReplies) {
+                                            voiceBridge.speak(STUCK_TOUCH_RESET_SKIPPED_MESSAGE)
+                                        }
+                                        finishSession(reason = STUCK_TOUCH_RESET_SKIPPED_MESSAGE)
+                                        return true
+                                    }
                                     val resetResult = actionRunner.resetStuckTouch()
                                     val detail = "2 consecutive POST_ACTION_NO_OP -> resetStuckTouch (${resetResult.method})"
                                     recordTrace(
@@ -959,6 +995,7 @@ class MobileUseOrchestrator(
         const val MAX_CONSECUTIVE_NO_OPS = 2
         const val LOOP_BREAKER_MESSAGE = "Stopped repeating same action (no screen change)"
         const val STUCK_TOUCH_RESET_MESSAGE = "Stopped: screen unresponsive after 2 no-op actions (touch reset)"
+        const val STUCK_TOUCH_RESET_SKIPPED_MESSAGE = "Screen unresponsive — stopped safely"
 
         private fun extractTapNormPoint(action: AgentAction, obs: ScreenObservation): Pair<Float, Float>? = when (action) {
             is AgentAction.TapNode -> {
