@@ -64,4 +64,36 @@ class TreeRichnessScorerTest {
         assertEquals(3, TreeRichnessScorer.countLabeledClickableNodes(unlabeledButtons))
         assertEquals(TreeRichnessScorer.LEVEL_1_VISUAL_SOM, TreeRichnessScorer.treeRichnessScore(unlabeledButtons))
     }
+
+    @Test
+    fun level1WhenWebViewOrCanvasSurfacePresentEvenWithFourLabeledClickableNodes() {
+        val canvasClasses = listOf(
+            "android.webkit.WebView",
+            "com.google.android.webview.SystemWebView",
+            "android.view.SurfaceView",
+            "android.opengl.GLSurfaceView",
+            "io.flutter.embedding.android.FlutterView",
+            "io.flutter.embedding.android.FlutterSurfaceView",
+            "com.unity3d.player.UnitySurfaceView",
+        )
+        for (cls in canvasClasses) {
+            val obs = ScreenObservation(
+                timestampMs = 1L,
+                packageName = "com.example.game",
+                nodes = listOf(
+                    clickableNode(0, text = "Back"),
+                    clickableNode(1, text = "Menu"),
+                    clickableNode(2, text = "Shop"),
+                    clickableNode(3, text = "Settings"),
+                    UiNodeSnapshot(id = 4, className = cls, text = null, isClickable = false, isEnabled = true),
+                ),
+            )
+            assertEquals("Expected >=4 labeled buttons for $cls", 4, TreeRichnessScorer.countLabeledClickableNodes(obs))
+            assertEquals(
+                "Expected Level 1 escalation for $cls",
+                TreeRichnessScorer.LEVEL_1_VISUAL_SOM,
+                TreeRichnessScorer.treeRichnessScore(obs),
+            )
+        }
+    }
 }

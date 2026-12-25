@@ -98,6 +98,8 @@ fun DashboardScreen(
     onRequestAudioPermission: () -> Unit,
     onRequestNotificationsPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    qsTileStatus: String? = null,
+    onAddQuickSettingsTile: () -> Unit = {},
     onBaseUrlChanged: (String) -> Unit,
     onModelIdChanged: (String) -> Unit,
     onPingOllama: () -> Unit,
@@ -264,6 +266,8 @@ fun DashboardScreen(
                         onRequestAudioPermission = onRequestAudioPermission,
                         onRequestNotificationsPermission = onRequestNotificationsPermission,
                         onOpenAppSettings = onOpenAppSettings,
+                        qsTileStatus = qsTileStatus,
+                        onAddQuickSettingsTile = onAddQuickSettingsTile,
                     )
 
                     BrainProviderCard(
@@ -2660,6 +2664,8 @@ private fun PermissionsStatusCard(
     onRequestAudioPermission: () -> Unit,
     onRequestNotificationsPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    qsTileStatus: String?,
+    onAddQuickSettingsTile: () -> Unit,
 ) {
     val palette = LocalStatusPalette.current
 
@@ -2741,6 +2747,22 @@ private fun PermissionsStatusCard(
                 },
                 onSecondaryActionClick = onOpenAppSettings,
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(
+                    onClick = onAddQuickSettingsTile,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Add Quick Settings Tile")
+                }
+                qsTileStatus?.let { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

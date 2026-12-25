@@ -1,5 +1,6 @@
 package com.skydive.mobileuse.orchestrator
 
+import android.util.Log
 import com.skydive.mobileuse.core.model.ScreenObservation
 import com.skydive.mobileuse.perception.MlKitSomDetector
 import com.skydive.mobileuse.perception.TreeRichnessScorer
@@ -59,16 +60,30 @@ class HybridPerceptionProvider : PerceptionProvider {
         visionModeEnabled: Boolean,
         sparseNodeThreshold: Int,
     ): CapturedPerception {
-        if (captured.isCaptureSecureOrHidden) return captured
-        val level = TreeRichnessScorer.treeRichnessScore(captured.observation, sparseNodeThreshold)
-        if (level != TreeRichnessScorer.LEVEL_1_VISUAL_SOM) return captured
-        val latestFrame = ScreenCaptureService.state.value.lastFrame ?: return captured
+        val obs = captured.observation
+        val level = TreeRichnessScorer.treeRichnessScore(obs, sparseNodeThreshold)
+        val labeledInteractive = TreeRichnessScorer.countLabeledClickableNodes(obs)
+        val pkg = obs.packageName ?: "unknown"
+        if (captured.isCaptureSecureOrHidden || level != TreeRichnessScorer.LEVEL_1_VISUAL_SOM) {
+            Log.d(TAG, "level=$level labeledInteractive=$labeledInteractive somMarks=0 pkg=$pkg")
+            return captured
+        }
+        val latestFrame = ScreenCaptureService.state.value.lastFrame
+        if (latestFrame == null) {
+            Log.d(TAG, "level=$level labeledInteractive=$labeledInteractive somMarks=0 pkg=$pkg")
+            return captured
+        }
         val marks = MlKitSomDetector.detectMarks(latestFrame.jpegBytes)
+        Log.d(TAG, "level=$level labeledInteractive=$labeledInteractive somMarks=${marks.size} pkg=$pkg")
         return captured.copy(
-            observation = captured.observation.copy(
+            observation = obs.copy(
                 somMarks = marks,
                 perceptionLevel = level,
             ),
         )
+    }
+
+    companion object {
+        private const val TAG = "MobileUse"
     }
 }
