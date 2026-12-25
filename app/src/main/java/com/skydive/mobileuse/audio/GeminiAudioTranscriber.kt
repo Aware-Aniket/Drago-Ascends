@@ -184,7 +184,7 @@ class GeminiAudioTranscriber(
         const val DEFAULT_MODEL_ID = VoiceState.DEFAULT_CLOUD_STT_MODEL_ID
         const val MISSING_KEY_MESSAGE = "Add API key in Diagnostics or switch to Local Vosk"
         const val TRANSCRIBE_PROMPT =
-            "Transcribe only a clear, direct spoken user command in plain text. If the audio is silence, background noise, music, coughs, clicks, or muffled/unintelligible speech, return an empty string. No quotes, no explanations."
+            "Transcribe only a clear, direct English device-control command addressed to the phone assistant, in plain text. Return an empty string for silence, background noise, music, TV/video audio, side conversations, non-English chatter, or muffled/unintelligible speech. No quotes, no explanations."
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val AIZA_TOKEN_REGEX = Regex("AIza[0-9A-Za-z_\\-]+")

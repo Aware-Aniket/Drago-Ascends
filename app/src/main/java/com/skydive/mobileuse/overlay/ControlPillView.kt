@@ -451,6 +451,15 @@ class ControlPillView(
         return false
     }
 
+    var onOverlayTouchDown: ((eventTimeMs: Long) -> Unit)? = null
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            onOverlayTouchDown?.invoke(ev.eventTime)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (currentDockMode == PillDockMode.COLLAPSED) return false
         when (ev.actionMasked) {

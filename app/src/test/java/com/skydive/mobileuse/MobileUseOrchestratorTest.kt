@@ -1197,4 +1197,99 @@ class MobileUseOrchestratorTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun queuedTaskWaitsForPreviousStopSessionBeforeStartSession() = runBlocking {
+        val tempDir: File = Files.createTempDirectory("orch_queue_stop_race").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val task1TurnEntered = CompletableDeferred<Unit>()
+            val releaseTask1 = CompletableDeferred<Unit>()
+            val timeline = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val observedStates = java.util.Collections.synchronizedList(mutableListOf<OrchestratorState>())
+            val voice = FakeVoice()
+            val brain = object : OrchestratorBrainPort {
+                override val events = MutableSharedFlow<BrainEvent>(extraBufferCapacity = 32)
+                @Volatile
+                var sessionActive = false
+                var startCount = 0
+                var stopCount = 0
+
+                override suspend fun startSession(config: OrchestratorConfig) {
+                    val id = ++startCount
+                    timeline += "start:$id"
+                    sessionActive = true
+                }
+
+                override suspend fun runTurn(userText: String, observation: ScreenObservation) {
+                    if (!sessionActive) {
+                        // Reproduces the live bug: stale stopSession() flipped sessionActive=false
+                        // right before Task 2 ran, leaving no action proposed.
+                        return
+                    }
+                    timeline += "turn:$userText"
+                    if (userText == "Task 1") {
+                        task1TurnEntered.complete(Unit)
+                        releaseTask1.await()
+                    }
+                    events.emit(BrainEvent.ActionProposed(AgentAction.Done("Done $userText")))
+                }
+
+                override suspend fun stopSession() {
+                    val id = ++stopCount
+                    timeline += "stop_begin:$id"
+                    kotlinx.coroutines.delay(80)
+                    sessionActive = false
+                    timeline += "stop_end:$id"
+                }
+            }
+            val orch = MobileUseOrchestrator(
+                scope = scope,
+                perceptionProvider = object : PerceptionProvider {
+                    override fun capture(visionModeEnabled: Boolean, sparseNodeThreshold: Int) = obs()
+                },
+                brainPort = brain,
+                actionRunner = object : OrchestratorActionRunner {
+                    override suspend fun executeChecked(action: AgentAction, context: SafetyContext): GateExecutionResult =
+                        GateExecutionResult.Executed(SafetyDecision.Allow(), GestureResult.Success("done"))
+                },
+                overlayBridge = FakeOverlay(),
+                voiceBridge = voice,
+                traceLogger = TraceLogger(tempDir),
+                logger = {},
+            )
+
+            val stateCollector = scope.launch(Dispatchers.Unconfined, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                orch.state.collect { observedStates += it.state }
+            }
+
+            val cfg = OrchestratorConfig(pacingMs = 10L, maxSteps = 3, speakReplies = true)
+            orch.enqueueOrStartCommand("Task 1", cfg)
+            withTimeout(3000L) { task1TurnEntered.await() }
+            orch.enqueueOrStartCommand("Task 2", cfg)
+            releaseTask1.complete(Unit)
+
+            withTimeout(4000L) {
+                while (timeline.none { it == "stop_end:2" } || orch.state.value.state != OrchestratorState.IDLE) {
+                    kotlinx.coroutines.delay(10)
+                }
+            }
+            stateCollector.cancel()
+
+            val stop1EndIdx = timeline.indexOf("stop_end:1")
+            val start2Idx = timeline.indexOf("start:2")
+            assertTrue("Expected stop_end:1 before start:2, timeline=$timeline", stop1EndIdx in 0 until start2Idx)
+            assertTrue("Task 2 turn must run with active session, timeline=$timeline", timeline.contains("turn:Task 2"))
+            assertTrue("Should never enter ERROR during queued handoff, states=$observedStates", OrchestratorState.ERROR !in observedStates)
+            assertTrue(
+                "Must not emit 'No action proposed by brain.', spoke=${voice.spoken}",
+                voice.spoken.none { it.contains("No action", ignoreCase = true) },
+            )
+            assertTrue("Expected Task 2 completion reply, spoke=${voice.spoken}", voice.spoken.any { it.contains("Done Task 2") })
+            orch.destroy()
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
 }
