@@ -70,8 +70,10 @@ class MobileUseOrchestrator(
     @Volatile
     private var steeringGeneration: Long = 0L
 
+    private val stopJobLock = Any()
+
     @Volatile
-    private var pendingCancelStopJob: Job? = null
+    private var pendingStopSessionJob: Job? = null
 
     @Volatile
     private var activeConfig: OrchestratorConfig = OrchestratorConfig()
@@ -274,7 +276,7 @@ class MobileUseOrchestrator(
         val interruptedThinking = _state.value.state == OrchestratorState.THINKING && inFlightTurn?.isActive == true
         if (interruptedThinking) {
             inFlightTurn?.cancel()
-            pendingCancelStopJob = scope.launch { brainPort.stopSession() }
+            scheduleStopSession()
         }
 
         _state.update {
@@ -376,6 +378,7 @@ class MobileUseOrchestrator(
         val maxSteps = config.maxSteps.coerceAtLeast(1)
 
         try {
+            awaitPendingStopSession()
             brainPort.startSession(config)
             brainSessionActive = true
 
@@ -391,8 +394,7 @@ class MobileUseOrchestrator(
                     consecutiveNoOpCount = 0
                     // Wait for any in-flight stopSession() triggered by steerTask() so it cannot
                     // clobber the newly restarted session.
-                    pendingCancelStopJob?.join()
-                    pendingCancelStopJob = null
+                    awaitPendingStopSession()
                     brainPort.startSession(config)
                     brainSessionActive = true
                 }
@@ -799,13 +801,12 @@ class MobileUseOrchestrator(
         pacingSignal = null
         activeTurnJob?.cancel()
         activeTurnJob = null
-        pendingCancelStopJob = null
         taskJob?.cancel()
         taskJob = null
         pendingSteeringGoal = null
 
         if (hadActiveBrain) {
-            scope.launch { brainPort.stopSession() }
+            scheduleStopSession()
         }
         if (preserveContinuousVoice && voiceBridge.isContinuousVoiceActive()) {
             voiceBridge.stopSpeakingOnly(reason)
@@ -828,17 +829,51 @@ class MobileUseOrchestrator(
         }
     }
 
-    private fun finishSession(reason: String, preserveAnnotations: Boolean = false) {
+    private suspend fun finishSession(reason: String, preserveAnnotations: Boolean = false) {
         if (!preserveAnnotations) {
             overlayBridge.clearAnnotations()
         }
         recordTrace(eventType = "SESSION_END", state = OrchestratorState.IDLE.name, detail = reason)
         if (brainSessionActive) {
             brainSessionActive = false
-            scope.launch { brainPort.stopSession() }
+            scheduleStopSession().join()
         }
         transitionTo(OrchestratorState.IDLE)
         logger("Orchestrator finished: $reason (preserveAnnotations=$preserveAnnotations)")
+    }
+
+    private fun scheduleStopSession(): Job = synchronized(stopJobLock) {
+        val prev = pendingStopSessionJob
+        val next = scope.launch(start = CoroutineStart.LAZY) {
+            prev?.join()
+            brainPort.stopSession()
+        }
+        pendingStopSessionJob = next
+        next.invokeOnCompletion {
+            synchronized(stopJobLock) {
+                if (pendingStopSessionJob === next) {
+                    pendingStopSessionJob = null
+                }
+            }
+        }
+        next.start()
+        next
+    }
+
+    private suspend fun awaitPendingStopSession() {
+        while (true) {
+            val job = synchronized(stopJobLock) { pendingStopSessionJob } ?: return
+            job.join()
+            val cleared = synchronized(stopJobLock) {
+                if (pendingStopSessionJob === job) {
+                    pendingStopSessionJob = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (cleared) return
+        }
     }
 
     private fun failTask(
@@ -857,7 +892,7 @@ class MobileUseOrchestrator(
         }
         if (brainSessionActive) {
             brainSessionActive = false
-            scope.launch { brainPort.stopSession() }
+            scheduleStopSession()
         }
         _state.update {
             it.copy(

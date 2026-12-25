@@ -2694,6 +2694,13 @@ private fun PermissionsStatusCard(
                 actionLabel = if (uiState.accessibilityEnabled) "Settings" else "Open Settings",
                 onActionClick = onOpenAccessibilitySettings,
             )
+            if (!uiState.accessibilityEnabled || !uiState.diagnostic.serviceBound) {
+                Text(
+                    text = "After an app update on HyperOS, toggle Accessibility OFF → ON if it doesn't respond.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             StatusActionRow(
                 title = "RECORD_AUDIO",

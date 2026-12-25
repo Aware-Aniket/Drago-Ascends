@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -50,6 +51,8 @@ class OverlayController(
     private var pillParams: WindowManager.LayoutParams? = null
     private var confirmationModal: ConfirmationModalView? = null
     private var confirmationResolver: ((ConfirmationOutcome) -> Unit)? = null
+    private var touchWatcherView: View? = null
+    private var touchWatcherDesired: Boolean = false
 
     private var dragOriginX = 0
     private var dragOriginY = 0
@@ -69,6 +72,8 @@ class OverlayController(
     var onMicTapCallback: (() -> Unit)? = null
     var onMicMuteCallback: ((muted: Boolean) -> Unit)? = null
     var onConfirmationStateCallback: ((awaiting: Boolean) -> Unit)? = null
+    var onExternalTouchDownCallback: ((eventTimeMs: Long, source: String) -> Unit)? = null
+    var onOwnOverlayTouchCallback: ((eventTimeMs: Long) -> Unit)? = null
 
     fun showOverlays(): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -81,6 +86,7 @@ class OverlayController(
     fun hideOverlays() {
         runOnMain {
             cancelAutoCollapse()
+            touchWatcherDesired = false
             detachWindowsInternal()
             _state.update {
                 it.copy(
@@ -90,6 +96,18 @@ class OverlayController(
                     lastEvent = "Overlays detached",
                 )
             }
+        }
+    }
+
+    /**
+     * Attaches or removes a 1x1 transparent FLAG_WATCH_OUTSIDE_TOUCH overlay so physical
+     * taps/drags anywhere on screen report MotionEvent.ACTION_OUTSIDE even without TalkBack.
+     * Always keeps FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE so soft keyboard and Back work normally.
+     */
+    fun setExternalTouchWatchEnabled(enabled: Boolean) {
+        runOnMain {
+            touchWatcherDesired = enabled
+            syncTouchWatcherInternal()
         }
     }
 
@@ -289,6 +307,9 @@ class OverlayController(
             }
 
             try {
+                // Pause outside-touch watcher while confirmation modal is open so tapping Approve/Deny
+                // never triggers an external user touch override.
+                removeTouchWatcherOnly()
                 windowManager.addView(modal, modalParams)
                 confirmationModal = modal
                 onConfirmationStateCallback?.invoke(true)
@@ -298,6 +319,7 @@ class OverlayController(
                 Log.w("SafetyGate", "Failed to attach ConfirmationModalView (fail-closed): ${e.message}")
                 confirmationModal = null
                 confirmationResolver = null
+                syncTouchWatcherInternal()
                 onConfirmationStateCallback?.invoke(false)
                 if (cont.isActive) {
                     cont.resume(ConfirmationOutcome.Denied("Modal unavailable (fail-closed): ${e.message}"))
@@ -455,6 +477,9 @@ class OverlayController(
                 handleDragEnd(dx, dy, fromExpanded)
             },
         )
+        pill.onOverlayTouchDown = { eventTimeMs ->
+            onOwnOverlayTouchCallback?.invoke(eventTimeMs)
+        }
         pill.setDockState(dockEdge, dockMode)
         pill.renderState(_state.value.visualState, _state.value.micMuted)
         val initialOffset = computeInitialPillOffset(pill)
@@ -497,6 +522,7 @@ class OverlayController(
             if (dockMode == PillDockMode.EXPANDED) {
                 scheduleAutoCollapse()
             }
+            syncTouchWatcherInternal()
             Log.d(
                 TAG,
                 "Dual TYPE_ACCESSIBILITY_OVERLAY attached ($dockEdge $dockMode at ${initialOffset.x},${initialOffset.y})",
@@ -760,6 +786,66 @@ class OverlayController(
             }
         }
         confirmationModal = null
+        syncTouchWatcherInternal()
+    }
+
+    private fun syncTouchWatcherInternal() {
+        val shouldAttach = touchWatcherDesired && confirmationModal == null
+        if (!shouldAttach) {
+            removeTouchWatcherOnly()
+            return
+        }
+        if (touchWatcherView != null) return
+        lateinit var watcher: View
+        watcher = View(service).apply {
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    val eventTimeMs = event.eventTime
+                    // Defer briefly so a simultaneous ACTION_DOWN on ControlPillView records
+                    // lastOwnOverlayTouchMs before we evaluate ACTION_OUTSIDE.
+                    mainHandler.postDelayed({
+                        if (touchWatcherView === watcher && touchWatcherDesired && confirmationModal == null) {
+                            onExternalTouchDownCallback?.invoke(eventTimeMs, "FLAG_WATCH_OUTSIDE_TOUCH")
+                        }
+                    }, OUTSIDE_TOUCH_DEBOUNCE_MS)
+                }
+                false
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            1,
+            1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSPARENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+        try {
+            windowManager.addView(watcher, params)
+            touchWatcherView = watcher
+            Log.d(TAG, "Attached 1x1 FLAG_WATCH_OUTSIDE_TOUCH watcher")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to attach FLAG_WATCH_OUTSIDE_TOUCH watcher: ${e.message}")
+        }
+    }
+
+    private fun removeTouchWatcherOnly() {
+        touchWatcherView?.let { watcher ->
+            try {
+                windowManager.removeViewImmediate(watcher)
+                Log.d(TAG, "Removed 1x1 FLAG_WATCH_OUTSIDE_TOUCH watcher")
+            } catch (e: Exception) {
+                Log.w(TAG, "removeViewImmediate(touchWatcher) ignored: ${e.message}")
+            }
+        }
+        touchWatcherView = null
     }
 
     private fun computeInitialPillOffset(pill: View): PillOffset {
@@ -801,6 +887,7 @@ class OverlayController(
 
     private fun detachWindowsInternal() {
         cancelAutoCollapse()
+        removeTouchWatcherOnly()
         dismissConfirmationModalInternal("Overlays detached (fail-closed)")
         controlPill?.let { pill ->
             try {
@@ -862,6 +949,7 @@ class OverlayController(
         private const val TAG = "AccessibilityCore"
         private const val AUTO_COLLAPSE_DELAY_MS = 4000L
         private const val STOP_COLLAPSE_DELAY_MS = 900L
+        private const val OUTSIDE_TOUCH_DEBOUNCE_MS = 35L
         private const val SWIPE_THRESHOLD_DP = 28
         const val EXTRA_OPEN_TEXT_COMMAND_SHEET = "com.skydive.mobileuse.EXTRA_OPEN_TEXT_COMMAND_SHEET"
         const val EXTRA_START_VOICE_COMMAND = "com.skydive.mobileuse.EXTRA_START_VOICE_COMMAND"

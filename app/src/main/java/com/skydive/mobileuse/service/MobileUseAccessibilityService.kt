@@ -61,7 +61,19 @@ class MobileUseAccessibilityService : AccessibilityService() {
         OverlayController(
             service = this,
             gestureExecutorProvider = { gestureExecutor },
-        )
+        ).apply {
+            onOwnOverlayTouchCallback = { eventTimeMs ->
+                touchOverrideDetector.recordOwnOverlayTouch(eventTimeMs)
+            }
+            onExternalTouchDownCallback = { eventTimeMs, source ->
+                evaluateTouchOverride(
+                    source = source,
+                    eventTimeMs = eventTimeMs,
+                    eventPackage = null,
+                    isOwnOverlayPackage = false,
+                )
+            }
+        }
     }
 
     val safetyActionExecutor: SafetyActionExecutor by lazy {
@@ -120,22 +132,46 @@ class MobileUseAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val eventType = event.eventType
-        val matchesTouch = eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START ||
-            eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
-        if (!matchesTouch) return
-        val isOwnPackage = event.packageName?.toString() == packageName
-        if (touchOverrideDetector.isExternalUserTouch(
-                eventTimeMs = event.eventTime,
-                eventTypeMatches = true,
-                isOwnOverlayPackage = isOwnPackage,
+        val label = when (eventType) {
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> "TYPE_TOUCH_INTERACTION_START"
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> "TYPE_VIEW_CLICKED"
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> "TYPE_VIEW_LONG_CLICKED"
+            AccessibilityEvent.TYPE_VIEW_CONTEXT_CLICKED -> "TYPE_VIEW_CONTEXT_CLICKED"
+            else -> return
+        }
+        val eventPkg = event.packageName?.toString()
+        val isOwnPackage = eventPkg == packageName
+        evaluateTouchOverride(
+            source = label,
+            eventTimeMs = event.eventTime,
+            eventPackage = eventPkg,
+            isOwnOverlayPackage = isOwnPackage,
+        )
+    }
+
+    private fun evaluateTouchOverride(
+        source: String,
+        eventTimeMs: Long,
+        eventPackage: String?,
+        isOwnOverlayPackage: Boolean,
+    ) {
+        val runtime = AgentRuntimeHolder.peek()
+        val isRunning = runtime?.orchestrator?.state?.value?.isRunning == true
+        val nearOwnOverlay = touchOverrideDetector.isNearOwnOverlayTouch(eventTimeMs)
+        val external = touchOverrideDetector.isExternalUserTouch(
+            eventTimeMs = eventTimeMs,
+            eventTypeMatches = true,
+            isOwnOverlayPackage = isOwnOverlayPackage,
+        )
+        if (isRunning) {
+            Log.d(
+                TAG,
+                "TouchOverride event=$source pkg=${eventPackage ?: "n/a"} t=$eventTimeMs " +
+                    "ownPkg=$isOwnOverlayPackage nearOwnOverlay=$nearOwnOverlay external=$external",
             )
-        ) {
-            val label = if (eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
-                "TYPE_TOUCH_INTERACTION_START"
-            } else {
-                "TYPE_VIEW_CLICKED"
-            }
-            AgentRuntimeHolder.peek()?.onExternalUserTouch(label)
+        }
+        if (external && isRunning) {
+            runtime?.onExternalUserTouch(source)
         }
     }
 

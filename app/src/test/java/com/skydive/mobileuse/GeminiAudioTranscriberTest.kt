@@ -62,7 +62,13 @@ class GeminiAudioTranscriberTest {
             val expectedB64 = Base64.getEncoder().encodeToString(wav)
             assertTrue(body.contains("\"mimeType\":\"audio/wav\""))
             assertTrue(body.contains(expectedB64))
-            assertTrue(body.contains("Transcribe only a clear, direct spoken user command"))
+            assertTrue(body.contains("English device-control command"))
+            assertTrue(body.contains("phone assistant"))
+            assertTrue(body.contains("TV/video audio"))
+            assertTrue(body.contains("side conversations"))
+            assertTrue(body.contains("non-English chatter"))
+            assertTrue(body.contains("muffled/unintelligible speech"))
+            assertTrue(body.contains("Return an empty string"))
         } finally {
             server.shutdown()
         }

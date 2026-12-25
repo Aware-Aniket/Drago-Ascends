@@ -39,4 +39,25 @@ class TouchOverrideDetectorTest {
             ),
         )
     }
+
+    @Test
+    fun suppressesOutsideTouchWhenOwnOverlayWasTouchedWithinMargin() {
+        val detector = TouchOverrideDetector(windowMarginMs = 150L)
+
+        // User taps ControlPillView at t=3000 -> FLAG_WATCH_OUTSIDE_TOUCH fires at t=3005.
+        detector.recordOwnOverlayTouch(eventTimeMs = 3000L)
+        assertTrue(detector.isNearOwnOverlayTouch(eventTimeMs = 2850L))
+        assertTrue(detector.isNearOwnOverlayTouch(eventTimeMs = 3150L))
+        assertFalse(detector.isExternalUserTouch(eventTimeMs = 3005L, eventTypeMatches = true))
+        assertFalse(detector.isExternalUserTouch(eventTimeMs = 3150L, eventTypeMatches = true))
+
+        // Touch outside the +-150 ms margin is still detected as external physical touch.
+        assertTrue(detector.isExternalUserTouch(eventTimeMs = 3151L, eventTypeMatches = true))
+        assertTrue(detector.isExternalUserTouch(eventTimeMs = 2849L, eventTypeMatches = true))
+
+        // reset() clears own-overlay touch history.
+        detector.reset()
+        assertFalse(detector.isNearOwnOverlayTouch(eventTimeMs = 3000L))
+        assertTrue(detector.isExternalUserTouch(eventTimeMs = 3005L, eventTypeMatches = true))
+    }
 }

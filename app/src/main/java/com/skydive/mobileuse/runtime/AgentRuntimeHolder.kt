@@ -141,6 +141,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
 
     private var lastObservedVoicePhase: VoicePhase = VoicePhase.IDLE
     private var lastObservedKillCount: Int = -1
+    private var lastObservedIsRunning: Boolean = false
     private var lastRecordedActionSummary: String? = null
     private var lastRecordedErrorMessage: String? = null
     private var lastRecordedQueueCount: Int = 0
@@ -357,6 +358,11 @@ class AgentRuntimeHolder private constructor(context: Context) {
         voiceEngine.refreshCloudSttApiKeyStatus()
         runtimeScope.launch {
             orchestrator.state.collect { snap ->
+                if (snap.isRunning != lastObservedIsRunning) {
+                    lastObservedIsRunning = snap.isRunning
+                    MobileUseAccessibilityService.instance?.overlayController
+                        ?.setExternalTouchWatchEnabled(snap.isRunning)
+                }
                 if (snap.lastActionSummary != null && snap.lastActionSummary != lastRecordedActionSummary) {
                     lastRecordedActionSummary = snap.lastActionSummary
                     val kind = if (snap.lastActionSummary.startsWith("Done:")) "DONE" else "ACTION"
@@ -435,6 +441,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
         controller.onConfirmationStateCallback = { awaiting ->
             orchestrator.onConfirmationModalVisibilityChanged(awaiting)
         }
+        controller.setExternalTouchWatchEnabled(orchestrator.state.value.isRunning)
         Log.d(TAG, "AgentRuntimeHolder bound to MobileUseAccessibilityService overlay callbacks")
     }
 
