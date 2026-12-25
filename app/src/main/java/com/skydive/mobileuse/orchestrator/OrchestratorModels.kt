@@ -40,6 +40,8 @@ data class OrchestratorConfig(
     val modelId: String = ServerConfig.DEFAULT_MODEL_ID,
     val cloudBaseUrl: String = "",
     val cloudModelId: String = "",
+    val onDeviceModelPath: String = "",
+    val onDeviceModelSupportsVision: Boolean = false,
     val pacingMs: Long = GesturePacing.SUPERVISED.delayMs,
     val maxSteps: Int = DEFAULT_MAX_STEPS,
     val thinkEnabled: Boolean = false,

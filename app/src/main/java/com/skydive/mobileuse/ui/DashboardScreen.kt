@@ -179,10 +179,10 @@ fun DashboardScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-                                "API · ${uiState.cloudModelId}"
-                            } else {
-                                uiState.modelId
+                            text = when (uiState.providerMode) {
+                                BrainProviderMode.CLOUD_API -> "API · ${uiState.cloudModelId}"
+                                BrainProviderMode.ON_DEVICE_LITERTLM -> "On-Device · LiteRT-LM"
+                                BrainProviderMode.LOCAL_OLLAMA -> uiState.modelId
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -222,6 +222,11 @@ fun DashboardScreen(
             )
 
             RecentActivityCard(entries = uiState.orchestrator.recentActivity)
+
+            OnDeviceModelHubCard(
+                activeProviderMode = uiState.providerMode,
+                onUseOnDeviceMode = { onProviderModeSelected(BrainProviderMode.ON_DEVICE_LITERTLM) },
+            )
 
             // Collapsible Developer Diagnostics (collapsed by default so Home stays consumer-clean).
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -569,15 +574,15 @@ private fun SkydiveHomeHeroCard(
         label = "pulseAlpha",
     )
 
-    val serverDot = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-        when (uiState.apiTestState) {
+    val serverDot = when (uiState.providerMode) {
+        BrainProviderMode.CLOUD_API -> when (uiState.apiTestState) {
             is ApiTestUiState.Success -> palette.okDot
             is ApiTestUiState.Failure -> palette.errorDot
             ApiTestUiState.Testing -> palette.warnDot
             ApiTestUiState.Idle -> if (uiState.hasApiKey) palette.okDot else palette.warnDot
         }
-    } else {
-        when (val p = uiState.pingState) {
+        BrainProviderMode.ON_DEVICE_LITERTLM -> palette.okDot
+        BrainProviderMode.LOCAL_OLLAMA -> when (val p = uiState.pingState) {
             is PingUiState.Completed -> when (p.result) {
                 is OllamaPingResult.Success -> if (p.result.targetModelFound) palette.okDot else palette.warnDot
                 is OllamaPingResult.Failure -> palette.errorDot
@@ -586,15 +591,15 @@ private fun SkydiveHomeHeroCard(
             PingUiState.Idle -> MaterialTheme.colorScheme.outline
         }
     }
-    val serverLabel = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-        when (uiState.apiTestState) {
+    val serverLabel = when (uiState.providerMode) {
+        BrainProviderMode.CLOUD_API -> when (uiState.apiTestState) {
             is ApiTestUiState.Success -> "API Ready"
             is ApiTestUiState.Failure -> "API Error"
             ApiTestUiState.Testing -> "Testing…"
             ApiTestUiState.Idle -> if (uiState.hasApiKey) "API Key Set" else "No API Key"
         }
-    } else {
-        when (val p = uiState.pingState) {
+        BrainProviderMode.ON_DEVICE_LITERTLM -> "On-Device"
+        BrainProviderMode.LOCAL_OLLAMA -> when (val p = uiState.pingState) {
             is PingUiState.Completed -> when (p.result) {
                 is OllamaPingResult.Success -> if (p.result.targetModelFound) "Server Ready" else "Model Missing"
                 is OllamaPingResult.Failure -> "Server Offline"
@@ -691,16 +696,16 @@ private fun SkydiveHomeHeroCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
+                    color = if (uiState.providerMode != BrainProviderMode.LOCAL_OLLAMA) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHighest
                     },
                     modifier = Modifier.clickable {
-                        val next = if (uiState.providerMode == BrainProviderMode.LOCAL_OLLAMA) {
-                            BrainProviderMode.CLOUD_API
-                        } else {
-                            BrainProviderMode.LOCAL_OLLAMA
+                        val next = when (uiState.providerMode) {
+                            BrainProviderMode.LOCAL_OLLAMA -> BrainProviderMode.ON_DEVICE_LITERTLM
+                            BrainProviderMode.ON_DEVICE_LITERTLM -> BrainProviderMode.CLOUD_API
+                            BrainProviderMode.CLOUD_API -> BrainProviderMode.LOCAL_OLLAMA
                         }
                         onProviderModeSelected(next)
                     },
@@ -709,7 +714,7 @@ private fun SkydiveHomeHeroCard(
                         text = uiState.providerMode.chipLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
+                        color = if (uiState.providerMode != BrainProviderMode.LOCAL_OLLAMA) {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurface
@@ -2580,7 +2585,7 @@ private fun Phase1DiagnosticCard(
 }
 
 @Composable
-private fun DiagnosticBanner(
+internal fun DiagnosticBanner(
     text: String,
     containerColor: Color,
     contentColor: Color,
@@ -2757,7 +2762,7 @@ private fun StatusActionRow(
 }
 
 @Composable
-private fun StatusChip(
+internal fun StatusChip(
     label: String,
     containerColor: Color,
     contentColor: Color,
