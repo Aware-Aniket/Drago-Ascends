@@ -181,7 +181,7 @@ class GeminiAudioTranscriber(
 
     companion object {
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
-        const val DEFAULT_MODEL_ID = VoiceState.DEFAULT_CLOUD_STT_MODEL_ID
+        const val DEFAULT_MODEL_ID = VoiceState.DEFAULT_REST_CLOUD_STT_MODEL_ID
         const val MISSING_KEY_MESSAGE = "Add API key in Diagnostics or switch to Local Vosk"
         const val TRANSCRIBE_PROMPT =
             "Transcribe only a clear, direct English device-control command addressed to the phone assistant, in plain text. Return an empty string for silence, background noise, music, TV/video audio, side conversations, non-English chatter, or muffled/unintelligible speech. No quotes, no explanations."

@@ -57,6 +57,7 @@ class LocalVoiceEngine(
 
     private val voskModelManager = VoskModelManager(appContext)
     private val geminiTranscriber = GeminiAudioTranscriber()
+    private val geminiLiveTranscriber = GeminiLiveTranscriber()
     private val transcriptionGeneration = AtomicLong(0L)
     private val transcriptionChannel = Channel<QueuedUtterance>(
         capacity = MAX_PENDING_TRANSCRIPTIONS,
@@ -714,14 +715,40 @@ class LocalVoiceEngine(
                     cloudSttStatusNotice = "Transcribing…",
                 )
             }
-            val wavBytes = PcmWavEncoder.encode(item.pcmBytes)
             val modelId = _state.value.cloudSttModelId
-            Log.d(VOSK_TAG, "Cloud STT POST model=$modelId wavBytes=${wavBytes.size}")
-            val result = geminiTranscriber.transcribeWav(
-                wavBytes = wavBytes,
-                apiKey = apiKey,
-                modelId = modelId,
-            )
+            val result = if (GeminiLiveTranscriber.shouldUseLiveWs(modelId)) {
+                Log.d(VOSK_TAG, "Cloud STT Live WS model=$modelId pcmBytes=${item.pcmBytes.size}")
+                val liveResult = geminiLiveTranscriber.transcribePcmBytes(
+                    pcmBytes = item.pcmBytes,
+                    apiKey = apiKey,
+                    modelId = modelId,
+                )
+                val liveError = liveResult.exceptionOrNull()
+                if (liveError is GeminiLiveTranscriber.LiveTranscriptionException &&
+                    liveError.fallbackEligible &&
+                    !destroyed &&
+                    item.generation == transcriptionGeneration.get()
+                ) {
+                    val fallbackModel = VoiceState.DEFAULT_REST_CLOUD_STT_MODEL_ID
+                    Log.w(VOSK_TAG, "Live STT unavailable (${liveError.message}); falling back once to REST $fallbackModel")
+                    val wavBytes = PcmWavEncoder.encode(item.pcmBytes)
+                    geminiTranscriber.transcribeWav(
+                        wavBytes = wavBytes,
+                        apiKey = apiKey,
+                        modelId = fallbackModel,
+                    )
+                } else {
+                    liveResult
+                }
+            } else {
+                val wavBytes = PcmWavEncoder.encode(item.pcmBytes)
+                Log.d(VOSK_TAG, "Cloud STT POST model=$modelId wavBytes=${wavBytes.size}")
+                geminiTranscriber.transcribeWav(
+                    wavBytes = wavBytes,
+                    apiKey = apiKey,
+                    modelId = modelId,
+                )
+            }
             _state.update { it.copy(cloudSttTranscribing = false) }
             if (destroyed || item.generation != transcriptionGeneration.get()) continue
 
@@ -783,6 +810,7 @@ class LocalVoiceEngine(
 
     private fun cancelPendingTranscriptions() {
         transcriptionGeneration.incrementAndGet()
+        geminiLiveTranscriber.cancelActive()
         geminiTranscriber.cancelActive()
         _state.update { it.copy(cloudSttTranscribing = false) }
     }
