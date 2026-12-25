@@ -3,10 +3,12 @@ package com.skydive.mobileuse
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
+import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -15,6 +17,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,6 +25,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -29,6 +34,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skydive.mobileuse.overlay.OverlayController
 import com.skydive.mobileuse.service.MobileUseAccessibilityService
+import com.skydive.mobileuse.service.QuickSettingsTileService
 import com.skydive.mobileuse.service.ScreenCaptureService
 import com.skydive.mobileuse.ui.DashboardScreen
 import com.skydive.mobileuse.ui.DashboardViewModel
@@ -37,6 +43,7 @@ import com.skydive.mobileuse.ui.theme.SkydiveTheme
 class MainActivity : ComponentActivity() {
 
     private val viewModel: DashboardViewModel by viewModels()
+    private var qsTileStatus by mutableStateOf<String?>(null)
 
     private val requestAudioPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -106,6 +113,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onRequestNotificationsPermission = ::requestNotificationsIfRequired,
                     onOpenAppSettings = ::openAppDetailsSettings,
+                    qsTileStatus = qsTileStatus,
+                    onAddQuickSettingsTile = ::requestAddQuickSettingsTile,
                     onBaseUrlChanged = viewModel::onBaseUrlChanged,
                     onModelIdChanged = viewModel::onModelIdChanged,
                     onPingOllama = viewModel::pingLaptopOllama,
@@ -222,6 +231,49 @@ class MainActivity : ComponentActivity() {
     private fun requestNotificationsIfRequired() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestNotificationsPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun requestAddQuickSettingsTile() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            val msg = "Requires Android 13+. Add Drago Ascends via Quick Settings → Edit."
+            qsTileStatus = msg
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            return
+        }
+        val statusBarManager = getSystemService(StatusBarManager::class.java)
+        if (statusBarManager == null) {
+            val msg = "StatusBarManager unavailable. Add Drago Ascends via Control Center → Edit."
+            qsTileStatus = msg
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            statusBarManager.requestAddTileService(
+                ComponentName(this, QuickSettingsTileService::class.java),
+                getString(R.string.quick_settings_tile_label),
+                Icon.createWithResource(this, R.drawable.ic_tile_voice),
+                mainExecutor,
+            ) { resultCode ->
+                val msg = when (resultCode) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                        "Quick Settings tile added"
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                        "Quick Settings tile already added"
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED ->
+                        "Tile request dismissed"
+                    else ->
+                        "Could not add tile (code $resultCode). Try Control Center → Edit."
+                }
+                qsTileStatus = msg
+                Log.d(TAG, "requestAddTileService result=$resultCode ($msg)")
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            val msg = "Unable to request tile: ${e.message ?: e.javaClass.simpleName}"
+            qsTileStatus = msg
+            Log.w(TAG, msg, e)
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
         }
     }
 
