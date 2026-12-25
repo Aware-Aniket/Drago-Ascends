@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import com.skydive.mobileuse.accessibility.GestureResult
 import com.skydive.mobileuse.accessibility.UiTreePruner
 import com.skydive.mobileuse.audio.ContinuousEngineMode
+import com.skydive.mobileuse.audio.ContinuousMidTaskMode
 import com.skydive.mobileuse.audio.VadSensitivity
 import com.skydive.mobileuse.audio.VoicePhase
 import com.skydive.mobileuse.audio.VoiceReplyFormatter
@@ -822,6 +823,14 @@ class DashboardViewModel(
 
     fun onVadSensitivitySelected(sensitivity: VadSensitivity) {
         runtime.setVadSensitivity(sensitivity)
+    }
+
+    fun onVoskSpeechGateToggled(enabled: Boolean) {
+        runtime.setVoskSpeechGateEnabled(enabled)
+    }
+
+    fun onContinuousMidTaskModeSelected(mode: ContinuousMidTaskMode) {
+        runtime.setContinuousMidTaskMode(mode)
     }
 
     fun onOpenDiagnosticsForApiKey() {

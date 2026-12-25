@@ -14,6 +14,7 @@ import com.skydive.mobileuse.MainActivity
 import com.skydive.mobileuse.accessibility.GestureExecutor
 import com.skydive.mobileuse.accessibility.GestureResult
 import com.skydive.mobileuse.core.model.SafetyDecision
+import com.skydive.mobileuse.capture.NormalizedRect
 import com.skydive.mobileuse.safety.ConfirmationOutcome
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
@@ -128,6 +129,7 @@ class OverlayController(
             savedDockedY = targetY
             try {
                 windowManager.updateViewLayout(pill, params)
+                publishPillExclusionRect(targetX, targetY, pillW, pillH, screenW, screenH)
                 Log.d(TAG, "Overlay pill re-docked after config change ($dockEdge $dockMode at $targetX,$targetY)")
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to update pill layout on config change: ${e.message}")
@@ -442,6 +444,7 @@ class OverlayController(
                     savedDockedY = clamped.y
                     try {
                         windowManager.updateViewLayout(activePill, params)
+                        publishPillExclusionRect(clamped.x, clamped.y, pillW, pillH, screenW, screenH)
                     } catch (e: Exception) {
                         Log.w(TAG, "updateViewLayout during pill drag failed: ${e.message}")
                     }
@@ -478,6 +481,9 @@ class OverlayController(
             controlPill = pill
             pillParams = pParams
             savedDockedY = initialOffset.y
+            val (attachScreenW, attachScreenH, _) = readPillDisplayMetricsAndInsets()
+            val (attachPillW, attachPillH) = measurePillSize(pill)
+            publishPillExclusionRect(initialOffset.x, initialOffset.y, attachPillW, attachPillH, attachScreenW, attachScreenH)
 
             _state.update {
                 it.copy(
@@ -527,6 +533,7 @@ class OverlayController(
             savedDockedY = targetY
             try {
                 windowManager.updateViewLayout(pill, params)
+                publishPillExclusionRect(targetX, targetY, pillW, pillH, screenW, screenH)
             } catch (e: Exception) {
                 Log.w(TAG, "updateViewLayout after expanded drag failed: ${e.message}")
             }
@@ -561,6 +568,7 @@ class OverlayController(
                 savedDockedY = targetY
                 try {
                     windowManager.updateViewLayout(pill, params)
+                    publishPillExclusionRect(targetX, targetY, pillW, pillH, screenW, screenH)
                 } catch (e: Exception) {
                     Log.w(TAG, "updateViewLayout after handle drag failed: ${e.message}")
                 }
@@ -603,6 +611,7 @@ class OverlayController(
             savedDockedY = newY
             try {
                 windowManager.updateViewLayout(pill, params)
+                publishPillExclusionRect(newX, newY, newW, newH, screenW, screenH)
             } catch (e: Exception) {
                 Log.w(TAG, "updateViewLayout($targetEdge,$targetMode) failed: ${e.message}")
             }
@@ -812,6 +821,26 @@ class OverlayController(
         }
         annotationCanvas = null
         annotationParams = null
+        _exclusionRects.value = emptyList()
+    }
+
+    private fun publishPillExclusionRect(
+        xPx: Int,
+        yPx: Int,
+        widthPx: Int,
+        heightPx: Int,
+        screenWidthPx: Int,
+        screenHeightPx: Int,
+    ) {
+        if (screenWidthPx <= 0 || screenHeightPx <= 0 || widthPx <= 0 || heightPx <= 0) {
+            _exclusionRects.value = emptyList()
+            return
+        }
+        val left = (xPx.toFloat() / screenWidthPx.toFloat() * 1000f).coerceIn(0f, 1000f)
+        val top = (yPx.toFloat() / screenHeightPx.toFloat() * 1000f).coerceIn(0f, 1000f)
+        val right = ((xPx + widthPx).toFloat() / screenWidthPx.toFloat() * 1000f).coerceIn(left, 1000f)
+        val bottom = ((yPx + heightPx).toFloat() / screenHeightPx.toFloat() * 1000f).coerceIn(top, 1000f)
+        _exclusionRects.value = listOf(NormalizedRect(left, top, right, bottom))
     }
 
     private fun updateLastEvent(message: String) {
@@ -835,5 +864,8 @@ class OverlayController(
         private const val SWIPE_THRESHOLD_DP = 28
         const val EXTRA_OPEN_TEXT_COMMAND_SHEET = "com.skydive.mobileuse.EXTRA_OPEN_TEXT_COMMAND_SHEET"
         const val EXTRA_START_VOICE_COMMAND = "com.skydive.mobileuse.EXTRA_START_VOICE_COMMAND"
+
+        private val _exclusionRects = MutableStateFlow<List<NormalizedRect>>(emptyList())
+        val exclusionRects: StateFlow<List<NormalizedRect>> = _exclusionRects.asStateFlow()
     }
 }

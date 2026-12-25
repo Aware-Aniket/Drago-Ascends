@@ -128,6 +128,15 @@ class LocalVoiceEngine(
         voskEngine.setVadThreshold(sensitivity.rmsThreshold)
     }
 
+    fun setVoskSpeechGateEnabled(enabled: Boolean) {
+        _state.update { it.copy(voskSpeechGateEnabled = enabled) }
+        voskEngine.setVoskSpeechGateEnabled(enabled)
+    }
+
+    fun setContinuousMidTaskMode(mode: ContinuousMidTaskMode) {
+        _state.update { it.copy(continuousMidTaskMode = mode) }
+    }
+
     fun refreshCloudSttApiKeyStatus() {
         val hasKey = !apiKeyProvider().isNullOrBlank()
         _state.update { current ->

@@ -17,9 +17,38 @@ enum class FrameEmitReason {
     KEYFRAME,
     FORCED_AFTER_RESUME,
     SKIP_SECURE_HIDDEN,
+    SKIP_BLACK_FRAME,
     SKIP_RATE_LIMITED,
     SKIP_UNCHANGED,
 }
+
+data class NormalizedRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    fun containsNormalized(x: Float, y: Float): Boolean =
+        x >= left && x <= right && y >= top && y <= bottom
+}
+
+enum class VisualSettleOutcome {
+    SETTLED,
+    POST_ACTION_NO_OP,
+}
+
+data class VisualSettleResult(
+    val outcome: VisualSettleOutcome,
+    val elapsedMs: Long,
+    val reason: String,
+)
+
+data class SampledFrameSignature(
+    val timestampMs: Long,
+    val dHash64: Long,
+    val roiLuma: IntArray? = null,
+    val isBlackFrame: Boolean = false,
+)
 
 data class ScaledSize(
     val widthPx: Int,
@@ -70,11 +99,13 @@ data class ScreenCaptureState(
     val targetHeightPx: Int = 0,
     val targetDensityDpi: Int = 0,
     val isContentSecureOrHidden: Boolean = false,
+    val pausedByBlackFrame: Boolean = false,
     val totalFramesAcquired: Long = 0L,
     val framesEmitted: Long = 0L,
     val framesSkippedRate: Long = 0L,
     val framesSkippedUnchanged: Long = 0L,
     val framesSkippedSecure: Long = 0L,
+    val framesSkippedBlack: Long = 0L,
     val lastDiffScore: Float = 0f,
     val lastEmitReason: FrameEmitReason? = null,
     val lastJpegSizeBytes: Int = 0,

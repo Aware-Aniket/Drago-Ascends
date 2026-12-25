@@ -946,4 +946,68 @@ class MobileUseOrchestratorTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun twoConsecutivePostActionNoOpsTriggerAutoResetStuckTouchAndStopCleanly() = runBlocking {
+        val tempDir: File = Files.createTempDirectory("orch_stuck_reset").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            var resetCalls = 0
+            val trace = TraceLogger(tempDir)
+            // Vary screen package so the anti-loop fingerprint breaker doesn't mask the visual-settle no-op reset.
+            val brain = FakeBrain { idx, _ ->
+                listOf(BrainEvent.ActionProposed(AgentAction.TapNode(1, "Submit $idx")))
+            }
+            val settlePort = object : com.skydive.mobileuse.orchestrator.VisualSettlePort {
+                override suspend fun awaitVisualSettle(
+                    tapNormX: Float?,
+                    tapNormY: Float?,
+                    baselineFingerprint: Long,
+                    timeoutMs: Long,
+                    cancelSignal: CompletableDeferred<Boolean>?,
+                ): com.skydive.mobileuse.capture.VisualSettleResult =
+                    com.skydive.mobileuse.capture.VisualSettleResult(
+                        outcome = com.skydive.mobileuse.capture.VisualSettleOutcome.POST_ACTION_NO_OP,
+                        elapsedMs = 600L,
+                        reason = "Simulated no visual change",
+                    )
+            }
+            val orch = MobileUseOrchestrator(
+                scope = scope,
+                perceptionProvider = object : PerceptionProvider {
+                    override fun capture(visionModeEnabled: Boolean, sparseNodeThreshold: Int) =
+                        obs("com.example.step${brain.turnIndex}")
+                },
+                brainPort = brain,
+                actionRunner = object : OrchestratorActionRunner {
+                    override suspend fun executeChecked(action: AgentAction, context: SafetyContext): GateExecutionResult =
+                        GateExecutionResult.Executed(SafetyDecision.Allow(), GestureResult.Success("dispatchGesture"))
+
+                    override suspend fun resetStuckTouch(): GestureResult {
+                        resetCalls += 1
+                        return GestureResult.Success("dispatchGesture (2-finger reset)")
+                    }
+                },
+                overlayBridge = FakeOverlay(),
+                voiceBridge = FakeVoice(),
+                traceLogger = trace,
+                visualSettlePort = settlePort,
+                logger = {},
+            )
+
+            orch.startTask("Submit form", OrchestratorConfig(pacingMs = 1200L, maxSteps = 10, speakReplies = false))
+            awaitState(orch, OrchestratorState.IDLE)
+            kotlinx.coroutines.delay(30)
+
+            assertEquals("Expected auto resetStuckTouch after 2 POST_ACTION_NO_OPs", 1, resetCalls)
+            assertEquals("Must stop without burning a 3rd LLM call", 2, brain.turnIndex)
+            assertEquals(MobileUseOrchestrator.STUCK_TOUCH_RESET_MESSAGE, orch.state.value.lastActionSummary)
+            val traceLines = trace.currentTraceFile()!!.readLines()
+            assertTrue(traceLines.any { it.contains("\"STUCK_TOUCH_RESET\"") })
+            orch.destroy()
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
 }

@@ -29,8 +29,10 @@ import com.skydive.mobileuse.capture.CaptureServiceState
 import com.skydive.mobileuse.capture.CapturedFrame
 import com.skydive.mobileuse.capture.FrameDiffer
 import com.skydive.mobileuse.capture.FrameEmitReason
+import com.skydive.mobileuse.capture.SampledFrameSignature
 import com.skydive.mobileuse.capture.ScaledSize
 import com.skydive.mobileuse.capture.ScreenCaptureState
+import com.skydive.mobileuse.overlay.OverlayController
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +69,12 @@ class ScreenCaptureService : Service() {
 
     @Volatile
     private var virtualDisplayCreated = false
+
+    @Volatile
+    private var pausedBySystemVisibility = false
+
+    @Volatile
+    private var pausedByBlackFrame = false
 
     @Volatile
     private var isContentSecureOrHidden = false
@@ -129,10 +137,13 @@ class ScreenCaptureService : Service() {
         }
 
         isStopping = false
+        pausedBySystemVisibility = false
+        pausedByBlackFrame = false
         isContentSecureOrHidden = false
         forceEmitOnResume = false
         frameSequence = 0L
         frameDiffer.reset()
+        _latestSignature.value = null
 
         val bounds = getWindowMetricsScaledSize()
         scaledSize = bounds
@@ -244,6 +255,7 @@ class ScreenCaptureService : Service() {
 
     private fun handleVisibilityChanged(isVisible: Boolean) {
         if (!isVisible) {
+            pausedBySystemVisibility = true
             isContentSecureOrHidden = true
             forceEmitOnResume = false
             updateNotification("Paused — secure or hidden content (FLAG_SECURE)")
@@ -255,18 +267,21 @@ class ScreenCaptureService : Service() {
                 )
             }
         } else {
-            val wasHidden = isContentSecureOrHidden
-            isContentSecureOrHidden = false
-            if (wasHidden) {
-                forceEmitOnResume = true
-            }
-            updateNotification("Event-driven capture active (${scaledSize.widthPx}×${scaledSize.heightPx}, <= 1 FPS)")
-            _state.update {
-                it.copy(
-                    serviceState = CaptureServiceState.ACTIVE,
-                    isContentSecureOrHidden = false,
-                    statusMessage = "Capturing ${scaledSize.widthPx}×${scaledSize.heightPx} @ ${scaledSize.densityDpi} dpi",
-                )
+            val wasHidden = pausedBySystemVisibility
+            pausedBySystemVisibility = false
+            if (!pausedByBlackFrame) {
+                isContentSecureOrHidden = false
+                if (wasHidden) {
+                    forceEmitOnResume = true
+                }
+                updateNotification("Event-driven capture active (${scaledSize.widthPx}×${scaledSize.heightPx}, <= 1 FPS)")
+                _state.update {
+                    it.copy(
+                        serviceState = CaptureServiceState.ACTIVE,
+                        isContentSecureOrHidden = false,
+                        statusMessage = "Capturing ${scaledSize.widthPx}×${scaledSize.heightPx} @ ${scaledSize.densityDpi} dpi",
+                    )
+                }
             }
         }
     }
@@ -292,7 +307,7 @@ class ScreenCaptureService : Service() {
 
     private fun processAcquiredImage(image: Image) {
         val nowMs = SystemClock.elapsedRealtime()
-        if (isContentSecureOrHidden) {
+        if (pausedBySystemVisibility) {
             _state.update {
                 it.copy(
                     totalFramesAcquired = it.totalFramesAcquired + 1L,
@@ -313,6 +328,12 @@ class ScreenCaptureService : Service() {
         val pixelStride = plane.pixelStride
         if (width <= 0 || height <= 0 || pixelStride < 3) return
 
+        // Exclude PR #5's edge-docked handle / pill bounds so overlay animations never cause false diffs.
+        val excludedMask = FrameDiffer.buildExclusionMask(
+            gridSize = FrameDiffer.DEFAULT_GRID_SIZE,
+            excludedRects = OverlayController.exclusionRects.value,
+        )
+
         // Zero Bitmap allocations for skipped frames: sample 16x16 luma directly from ByteBuffer.
         val lumaGrid = extractLumaFromBuffer(buffer, width, height, rowStride, pixelStride)
         val decision = frameDiffer.evaluate(
@@ -320,6 +341,70 @@ class ScreenCaptureService : Service() {
             timestampMs = nowMs,
             isSecureOrHidden = false,
             forceEmit = forceEmitOnResume,
+            excludedMask = excludedMask,
+        )
+
+        if (decision.reason == FrameEmitReason.SKIP_BLACK_FRAME) {
+            if (!pausedByBlackFrame) {
+                Log.w(TAG, "Black frame detected (>60% luma < 2); pausing frame transmission (FLAG_SECURE guard)")
+                updateNotification("Paused — black/secure frame detected")
+            }
+            pausedByBlackFrame = true
+            isContentSecureOrHidden = true
+            _latestSignature.value = SampledFrameSignature(
+                timestampMs = nowMs,
+                dHash64 = 0L,
+                roiLuma = null,
+                isBlackFrame = true,
+            )
+            _state.update { current ->
+                current.copy(
+                    serviceState = CaptureServiceState.PAUSED_SECURE,
+                    isContentSecureOrHidden = true,
+                    pausedByBlackFrame = true,
+                    totalFramesAcquired = current.totalFramesAcquired + 1L,
+                    framesSkippedSecure = current.framesSkippedSecure + 1L,
+                    framesSkippedBlack = current.framesSkippedBlack + 1L,
+                    lastDiffScore = 0f,
+                    lastEmitReason = FrameEmitReason.SKIP_BLACK_FRAME,
+                    statusMessage = "Paused — black/secure frame detected",
+                )
+            }
+            return
+        }
+
+        // Non-black frame arrived: auto-resume if previously paused strictly by black-frame detection.
+        if (pausedByBlackFrame) {
+            pausedByBlackFrame = false
+            isContentSecureOrHidden = pausedBySystemVisibility
+            forceEmitOnResume = !pausedBySystemVisibility
+            if (!pausedBySystemVisibility) {
+                Log.d(TAG, "Black frame cleared; resuming frame transmission")
+                updateNotification("Event-driven capture active (${scaledSize.widthPx}×${scaledSize.heightPx}, <= 1 FPS)")
+                _state.update {
+                    it.copy(
+                        serviceState = CaptureServiceState.ACTIVE,
+                        isContentSecureOrHidden = false,
+                        pausedByBlackFrame = false,
+                        statusMessage = "Capturing ${scaledSize.widthPx}×${scaledSize.heightPx} @ ${scaledSize.densityDpi} dpi",
+                    )
+                }
+            }
+        }
+
+        // Publish compact 64-bit dHash + optional 160x160 ROI luma for closed-loop visual settle (zero Bitmaps).
+        val dHash = computeDHashFromBuffer(buffer, width, height, rowStride, pixelStride)
+        val roiTarget = activeRoiTarget
+        val roiLuma = if (roiTarget != null) {
+            computeRoiFromBuffer(buffer, width, height, rowStride, pixelStride, roiTarget.first, roiTarget.second)
+        } else {
+            null
+        }
+        _latestSignature.value = SampledFrameSignature(
+            timestampMs = nowMs,
+            dHash64 = dHash,
+            roiLuma = roiLuma,
+            isBlackFrame = false,
         )
 
         if (!decision.shouldEmit) {
@@ -383,18 +468,67 @@ class ScreenCaptureService : Service() {
     ): IntArray {
         val limit = buffer.limit()
         return FrameDiffer.computeLumaGrid(width, height, FrameDiffer.DEFAULT_GRID_SIZE) { x, y ->
-            val offset = y * rowStride + x * pixelStride
-            if (offset + 2 >= limit) {
-                0
-            } else {
-                // Absolute indexed reads avoid mutating buffer.position().
-                FrameDiffer.rgbToLuma(
-                    r = buffer.get(offset).toInt() and 0xFF,
-                    g = buffer.get(offset + 1).toInt() and 0xFF,
-                    b = buffer.get(offset + 2).toInt() and 0xFF,
-                )
-            }
+            sampleLumaAt(buffer, limit, rowStride, pixelStride, x, y)
         }
+    }
+
+    private fun computeDHashFromBuffer(
+        buffer: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+    ): Long {
+        val limit = buffer.limit()
+        val gray9x8 = FrameDiffer.computeRectLumaGrid(
+            width = width,
+            height = height,
+            gridCols = FrameDiffer.DHASH_WIDTH,
+            gridRows = FrameDiffer.DHASH_HEIGHT,
+        ) { x, y ->
+            sampleLumaAt(buffer, limit, rowStride, pixelStride, x, y)
+        }
+        return FrameDiffer.computeDHash64(gray9x8)
+    }
+
+    private fun computeRoiFromBuffer(
+        buffer: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        normX: Float,
+        normY: Float,
+    ): IntArray {
+        val limit = buffer.limit()
+        return FrameDiffer.computeRoiLumaGrid(
+            width = width,
+            height = height,
+            centerNormX = normX,
+            centerNormY = normY,
+            roiSizePx = FrameDiffer.DEFAULT_ROI_SIZE_PX,
+            gridSize = FrameDiffer.DEFAULT_ROI_GRID_SIZE,
+        ) { x, y ->
+            sampleLumaAt(buffer, limit, rowStride, pixelStride, x, y)
+        }
+    }
+
+    private fun sampleLumaAt(
+        buffer: ByteBuffer,
+        limit: Int,
+        rowStride: Int,
+        pixelStride: Int,
+        x: Int,
+        y: Int,
+    ): Int {
+        val offset = y * rowStride + x * pixelStride
+        if (offset + 2 >= limit) return 0
+        // Absolute indexed reads avoid mutating buffer.position().
+        return FrameDiffer.rgbToLuma(
+            r = buffer.get(offset).toInt() and 0xFF,
+            g = buffer.get(offset + 1).toInt() and 0xFF,
+            b = buffer.get(offset + 2).toInt() and 0xFF,
+        )
     }
 
     private fun encodePlaneToJpeg(
@@ -547,8 +681,12 @@ class ScreenCaptureService : Service() {
         captureHandler = null
         thread?.quitSafely()
         frameDiffer.reset()
+        pausedBySystemVisibility = false
+        pausedByBlackFrame = false
         isContentSecureOrHidden = false
         forceEmitOnResume = false
+        activeRoiTarget = null
+        _latestSignature.value = null
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -639,5 +777,11 @@ class ScreenCaptureService : Service() {
 
         private val _state = MutableStateFlow(ScreenCaptureState())
         val state: StateFlow<ScreenCaptureState> = _state.asStateFlow()
+
+        private val _latestSignature = MutableStateFlow<SampledFrameSignature?>(null)
+        val latestSignature: StateFlow<SampledFrameSignature?> = _latestSignature.asStateFlow()
+
+        @Volatile
+        var activeRoiTarget: Pair<Float, Float>? = null
     }
 }

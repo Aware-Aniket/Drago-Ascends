@@ -4,6 +4,8 @@ import android.util.Log
 import com.skydive.mobileuse.accessibility.GestureResult
 import com.skydive.mobileuse.audio.VoiceReplyFormatter
 import com.skydive.mobileuse.brain.BrainEvent
+import com.skydive.mobileuse.capture.VisualSettleEvaluator
+import com.skydive.mobileuse.capture.VisualSettleOutcome
 import com.skydive.mobileuse.core.model.AgentAction
 import com.skydive.mobileuse.core.model.AnnotationShape
 import com.skydive.mobileuse.core.model.GlobalActionType
@@ -41,6 +43,7 @@ class MobileUseOrchestrator(
     private val overlayBridge: OrchestratorOverlayBridge,
     private val voiceBridge: OrchestratorVoiceBridge,
     private val traceLogger: TraceLogger,
+    private val visualSettlePort: VisualSettlePort? = null,
     private val onTaskCompletedHaptic: () -> Unit = {},
     private val logger: (String) -> Unit = { Log.d(TAG, it) },
 ) {
@@ -317,6 +320,7 @@ class MobileUseOrchestrator(
         var prevAction: AgentAction? = null
         var prevFingerprint: Long? = null
         var sameActionNoChangeCount = 0
+        var consecutiveNoOpCount = 0
         val maxSteps = config.maxSteps.coerceAtLeast(1)
 
         try {
@@ -332,6 +336,7 @@ class MobileUseOrchestrator(
                     prevAction = null
                     prevFingerprint = null
                     sameActionNoChangeCount = 0
+                    consecutiveNoOpCount = 0
                     // Wait for any in-flight stopSession() triggered by steerTask() so it cannot
                     // clobber the newly restarted session.
                     pendingCancelStopJob?.join()
@@ -584,10 +589,71 @@ class MobileUseOrchestrator(
                         }
 
                         previousPackage = obs.packageName
+
+                        // 4. Closed-loop visual settle (when ScreenCaptureService is active) or pacing fallback.
+                        if (consumePendingSteering() != null) {
+                            continue
+                        }
+                        val tapPoint = extractTapNormPoint(action, obs)
+                        val settlePort = visualSettlePort
+                        val signal = CompletableDeferred<Boolean>()
+                        pacingSignal = signal
+                        val settleResult = try {
+                            if (settlePort != null) {
+                                settlePort.awaitVisualSettle(
+                                    tapNormX = tapPoint?.first,
+                                    tapNormY = tapPoint?.second,
+                                    baselineFingerprint = screenFingerprint,
+                                    timeoutMs = VisualSettleEvaluator.DEFAULT_MAX_TIMEOUT_MS,
+                                    cancelSignal = signal,
+                                )
+                            } else {
+                                null
+                            }
+                        } finally {
+                            if (pacingSignal === signal) pacingSignal = null
+                        }
+
+                        if (signal.isCompleted || consumePendingSteering() != null) {
+                            logger("Visual settle / pacing cancelled immediately by mid-task steering")
+                            continue
+                        }
+
+                        if (settleResult != null) {
+                            if (settleResult.outcome == VisualSettleOutcome.POST_ACTION_NO_OP) {
+                                consecutiveNoOpCount += 1
+                                logger("Visual settle POST_ACTION_NO_OP #$consecutiveNoOpCount (${settleResult.elapsedMs}ms): ${settleResult.reason}")
+                                if (consecutiveNoOpCount >= MAX_CONSECUTIVE_NO_OPS) {
+                                    consecutiveNoOpCount = 0
+                                    val resetResult = actionRunner.resetStuckTouch()
+                                    val detail = "2 consecutive POST_ACTION_NO_OP -> resetStuckTouch (${resetResult.method})"
+                                    recordTrace(
+                                        eventType = "STUCK_TOUCH_RESET",
+                                        state = OrchestratorState.IDLE.name,
+                                        packageName = obs.packageName,
+                                        actionSummary = actionSummary,
+                                        executionMethod = resetResult.method,
+                                        detail = detail,
+                                    )
+                                    _state.update { it.copy(lastActionSummary = STUCK_TOUCH_RESET_MESSAGE) }
+                                    overlayBridge.showCaption("Screen unresponsive — reset touch")
+                                    if (config.speakReplies) {
+                                        voiceBridge.speak(STUCK_TOUCH_RESET_MESSAGE)
+                                    }
+                                    finishSession(reason = STUCK_TOUCH_RESET_MESSAGE)
+                                    return true
+                                }
+                            } else {
+                                consecutiveNoOpCount = 0
+                                logger("Visual settle SETTLED in ${settleResult.elapsedMs}ms: ${settleResult.reason}")
+                            }
+                            step += 1
+                            continue
+                        }
                     }
                 }
 
-                // 4. Cancellable pacing delay (150 ms Fast / 1200 ms Supervised) — wakes instantly on steer!
+                // Fallback cancellable pacing delay when ScreenCaptureService is inactive.
                 if (consumePendingSteering() != null) {
                     continue
                 }
@@ -890,7 +956,30 @@ class MobileUseOrchestrator(
     companion object {
         private const val TAG = "MobileUse"
         const val MAX_IDENTICAL_NO_CHANGE_ACTIONS = 2
+        const val MAX_CONSECUTIVE_NO_OPS = 2
         const val LOOP_BREAKER_MESSAGE = "Stopped repeating same action (no screen change)"
+        const val STUCK_TOUCH_RESET_MESSAGE = "Stopped: screen unresponsive after 2 no-op actions (touch reset)"
+
+        private fun extractTapNormPoint(action: AgentAction, obs: ScreenObservation): Pair<Float, Float>? = when (action) {
+            is AgentAction.TapNode -> {
+                val node = obs.nodes.firstOrNull { it.id == action.nodeId } ?: return null
+                ((node.boundsLeft + node.boundsRight) / 2f) to ((node.boundsTop + node.boundsBottom) / 2f)
+            }
+            is AgentAction.TapXY -> {
+                val x = if (action.normalized || obs.screenWidthPx <= 0) {
+                    action.x
+                } else {
+                    (action.x / obs.screenWidthPx.toFloat()) * 1000f
+                }
+                val y = if (action.normalized || obs.screenHeightPx <= 0) {
+                    action.y
+                } else {
+                    (action.y / obs.screenHeightPx.toFloat()) * 1000f
+                }
+                x to y
+            }
+            else -> null
+        }
 
         // ICU-safe regexes (zero braces).
         private val NAV_PUNCT_REGEX = Regex("[.,!?;:\"'`()\\-—]+")

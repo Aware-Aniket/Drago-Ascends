@@ -2,6 +2,7 @@ package com.skydive.mobileuse
 
 import com.skydive.mobileuse.capture.FrameDiffer
 import com.skydive.mobileuse.capture.FrameEmitReason
+import com.skydive.mobileuse.capture.NormalizedRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -120,5 +121,59 @@ class FrameDifferTest {
         assertEquals(FrameEmitReason.FIRST_FRAME, differ.evaluate(solidGrid(50), 1000L).reason)
         differ.reset()
         assertEquals(FrameEmitReason.FIRST_FRAME, differ.evaluate(solidGrid(50), 1100L).reason)
+    }
+
+    @Test
+    fun overlayExclusionMaskIgnoresEdgeDockedHandleAnimations() {
+        val differ = FrameDiffer(minEmitIntervalMs = 1000L, diffThreshold = 0.04f, keyframeIntervalMs = 5000L)
+        val base = solidGrid(120)
+        assertTrue(differ.evaluate(base, timestampMs = 0L).shouldEmit)
+
+        // Exclude right-edge docked handle region (x: 900..1000, y: 300..600).
+        val handleRect = NormalizedRect(left = 900f, top = 300f, right = 1000f, bottom = 600f)
+        val mask = FrameDiffer.buildExclusionMask(gridSize = 16, excludedRects = listOf(handleRect))!!
+        assertTrue(mask.any { it })
+
+        // Mutate pixels strictly inside the excluded handle columns to extreme white.
+        val handleChanged = base.copyOf()
+        for (i in handleChanged.indices) {
+            if (mask[i]) handleChanged[i] = 255
+        }
+        val skipped = differ.evaluate(handleChanged, timestampMs = 1500L, excludedMask = mask)
+        assertFalse(skipped.shouldEmit)
+        assertEquals(FrameEmitReason.SKIP_UNCHANGED, skipped.reason)
+        assertEquals(0f, skipped.diffScore, 0.0001f)
+    }
+
+    @Test
+    fun detectsBlackFrameAndComputesDHashHammingDistance() {
+        val differ = FrameDiffer()
+        val pureBlack = solidGrid(0)
+        assertTrue(FrameDiffer.isBlackFrame(pureBlack))
+        val blackDecision = differ.evaluate(pureBlack, timestampMs = 1000L)
+        assertFalse(blackDecision.shouldEmit)
+        assertEquals(FrameEmitReason.SKIP_BLACK_FRAME, blackDecision.reason)
+
+        // 70% dark (luma=1 < 2), 30% bright status bar/pill -> still detected as black frame.
+        val mostlyBlack = IntArray(256) { idx -> if (idx < 180) 1 else 200 }
+        assertTrue(FrameDiffer.isBlackFrame(mostlyBlack))
+
+        // 50% dark, 50% bright -> NOT black frame.
+        val halfDark = IntArray(256) { idx -> if (idx < 128) 0 else 180 }
+        assertFalse(FrameDiffer.isBlackFrame(halfDark))
+
+        // dHash64 gradient check.
+        val leftBright = IntArray(FrameDiffer.DHASH_WIDTH * FrameDiffer.DHASH_HEIGHT) { i ->
+            val col = i % FrameDiffer.DHASH_WIDTH
+            255 - col * 25
+        }
+        val rightBright = IntArray(FrameDiffer.DHASH_WIDTH * FrameDiffer.DHASH_HEIGHT) { i ->
+            val col = i % FrameDiffer.DHASH_WIDTH
+            col * 25
+        }
+        val h1 = FrameDiffer.computeDHash64(leftBright)
+        val h2 = FrameDiffer.computeDHash64(rightBright)
+        assertEquals(0, FrameDiffer.hammingDistance(h1, h1))
+        assertEquals(64, FrameDiffer.hammingDistance(h1, h2))
     }
 }

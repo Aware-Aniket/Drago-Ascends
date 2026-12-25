@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skydive.mobileuse.audio.ContinuousEngineMode
+import com.skydive.mobileuse.audio.ContinuousMidTaskMode
 import com.skydive.mobileuse.audio.VadSensitivity
 import com.skydive.mobileuse.audio.VoicePhase
 import com.skydive.mobileuse.audio.VoskModelStatus
@@ -153,6 +154,8 @@ fun DashboardScreen(
     onContinuousEngineModeSelected: (ContinuousEngineMode) -> Unit,
     onCloudSttModelIdChanged: (String) -> Unit,
     onVadSensitivitySelected: (VadSensitivity) -> Unit,
+    onVoskSpeechGateToggled: (Boolean) -> Unit,
+    onContinuousMidTaskModeSelected: (ContinuousMidTaskMode) -> Unit,
     onOpenDiagnosticsForApiKey: () -> Unit,
     onDownloadVoskModel: () -> Unit,
     onClearOrchestratorQueue: () -> Unit,
@@ -288,6 +291,8 @@ fun DashboardScreen(
                         onContinuousEngineModeSelected = onContinuousEngineModeSelected,
                         onCloudSttModelIdChanged = onCloudSttModelIdChanged,
                         onVadSensitivitySelected = onVadSensitivitySelected,
+                        onVoskSpeechGateToggled = onVoskSpeechGateToggled,
+                        onContinuousMidTaskModeSelected = onContinuousMidTaskModeSelected,
                         onOpenDiagnosticsForApiKey = onOpenDiagnosticsForApiKey,
                         onDownloadVoskModel = onDownloadVoskModel,
                         onClearQueue = onClearOrchestratorQueue,
@@ -1178,6 +1183,8 @@ private fun Phase7OrchestratorCard(
     onContinuousEngineModeSelected: (ContinuousEngineMode) -> Unit,
     onCloudSttModelIdChanged: (String) -> Unit,
     onVadSensitivitySelected: (VadSensitivity) -> Unit,
+    onVoskSpeechGateToggled: (Boolean) -> Unit,
+    onContinuousMidTaskModeSelected: (ContinuousMidTaskMode) -> Unit,
     onOpenDiagnosticsForApiKey: () -> Unit,
     onDownloadVoskModel: () -> Unit,
     onClearQueue: () -> Unit,
@@ -1355,6 +1362,19 @@ private fun Phase7OrchestratorCard(
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        selected = voiceState.voskSpeechGateEnabled,
+                        onClick = { onVoskSpeechGateToggled(!voiceState.voskSpeechGateEnabled) },
+                        label = {
+                            Text(if (voiceState.voskSpeechGateEnabled) "Vosk speech gate: ON" else "Vosk speech gate: OFF")
+                        },
+                    )
+                }
                 Text(
                     text = "RMS: ${"%.0f".format(voiceState.cloudSttLastRms)} · Peak: ${"%.0f".format(voiceState.cloudSttPeakRms)} · Thr: ${"%.0f".format(voiceState.vadSensitivity.rmsThreshold)} · VAD: ${if (voiceState.cloudSttVadSpeaking) "SPEAKING" else "idle"}",
                     style = MaterialTheme.typography.labelMedium,
@@ -1378,6 +1398,23 @@ private fun Phase7OrchestratorCard(
                         text = note,
                         containerColor = palette.warnContainer,
                         contentColor = palette.warnContent,
+                    )
+                }
+            }
+
+            Text(
+                text = "Mid-Task Continuous Voice Behavior",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val modes = ContinuousMidTaskMode.entries
+                modes.forEachIndexed { idx, mode ->
+                    SegmentedButton(
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                        selected = voiceState.continuousMidTaskMode == mode,
+                        onClick = { onContinuousMidTaskModeSelected(mode) },
+                        label = { Text(mode.label, maxLines = 1) },
                     )
                 }
             }
