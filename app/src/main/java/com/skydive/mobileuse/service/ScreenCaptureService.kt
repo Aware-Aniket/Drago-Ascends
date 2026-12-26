@@ -705,7 +705,7 @@ class ScreenCaptureService : Service() {
             "Screen Capture",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Ongoing notification while Skydive event-driven screen capture is active."
+            description = "Ongoing notification while Drago Ascends event-driven screen capture is active."
             setShowBadge(false)
         }
         nm.createNotificationChannel(channel)
@@ -728,7 +728,7 @@ class ScreenCaptureService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle("Skydive Screen Capture")
+            .setContentTitle("Drago Ascends Screen Capture")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -258,7 +259,7 @@ fun <T> DragoSegmentedToggle(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
+                        .height(42.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(bg)
                         .border(1.2.dp, border, RoundedCornerShape(9.dp))
@@ -452,10 +453,11 @@ fun DragoRuneHero(
         }
     }
 
-    val stageSize = 326.dp
+    val stageSize = 332.dp
     Box(
         modifier = modifier
             .size(stageSize)
+            .clipToBounds()
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
@@ -616,7 +618,7 @@ fun DragoRuneHero(
         }
         when (mode) {
             DragoHeroMode.IDLE -> {
-                val tensionPull = if (isPressed) 6f else 0f
+                val tensionPull = if (isPressed) 5f else 0f
                 val pulseAlpha = 0.88f + 0.12f * sin(shimmerPhase * 2f * PI).toFloat()
                 cornerSpecs.forEach { (sx, sy, rot) ->
                     Image(
@@ -624,14 +626,14 @@ fun DragoRuneHero(
                         contentDescription = null,
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier
-                            .width(126.dp)
+                            .width(118.dp)
                             .graphicsLayer {
-                                val distPx = 114.dp.toPx() - tensionPull.dp.toPx()
+                                val distPx = 152.dp.toPx() - tensionPull.dp.toPx()
                                 translationX = sx * distPx * 0.78f
                                 translationY = sy * distPx * 0.78f
                                 rotationZ = rot
-                                scaleX = if (isPressed) 1.04f else 1f
-                                scaleY = if (isPressed) 1.04f else 1f
+                                scaleX = if (isPressed) 1.03f else 1f
+                                scaleY = if (isPressed) 1.03f else 1f
                                 alpha = pulseAlpha
                             },
                     )
@@ -682,18 +684,18 @@ fun DragoRuneHero(
             }
 
             DragoHeroMode.ACTIVE -> {
-                val emberPulse = 0.80f + 0.20f * sin(shimmerPhase * 2f * PI).toFloat()
+                val emberPulse = 0.82f + 0.18f * sin(shimmerPhase * 2f * PI).toFloat()
                 cornerSpecs.forEach { (sx, sy, rot) ->
                     Image(
                         painter = painterResource(R.drawable.drago_chain_broken_ember),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .width(86.dp)
+                            .width(82.dp)
                             .graphicsLayer {
-                                val distPx = 128.dp.toPx()
-                                translationX = sx * distPx * 0.90f
-                                translationY = sy * distPx * 0.86f
+                                val distPx = 148.dp.toPx()
+                                translationX = sx * distPx * 0.84f
+                                translationY = sy * distPx * 0.84f
                                 rotationZ = rot
                                 alpha = emberPulse
                             },

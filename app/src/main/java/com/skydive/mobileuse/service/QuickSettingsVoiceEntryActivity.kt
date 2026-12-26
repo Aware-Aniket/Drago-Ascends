@@ -36,7 +36,7 @@ class QuickSettingsVoiceEntryActivity : ComponentActivity() {
             )
         } catch (e: Exception) {
             Log.e(TAG, "Unable to start Quick Settings voice session", e)
-            Toast.makeText(this, "Skydive could not start listening.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Drago Ascends could not start listening.", Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -55,13 +55,13 @@ class QuickSettingsVoiceEntryActivity : ComponentActivity() {
             if (voiceState == null) {
                 Toast.makeText(
                     this@QuickSettingsVoiceEntryActivity,
-                    "Skydive could not start listening.",
+                    "Drago Ascends could not start listening.",
                     Toast.LENGTH_LONG,
                 ).show()
             } else if (voiceState.phase == VoicePhase.ERROR) {
                 Toast.makeText(
                     this@QuickSettingsVoiceEntryActivity,
-                    "Skydive could not start listening.",
+                    "Drago Ascends could not start listening.",
                     Toast.LENGTH_LONG,
                 ).show()
             } else if (!voiceState.continuousMode &&
@@ -70,7 +70,7 @@ class QuickSettingsVoiceEntryActivity : ComponentActivity() {
             ) {
                 Toast.makeText(
                     this@QuickSettingsVoiceEntryActivity,
-                    "API Voice needs a saved Gemini API key. Configure it in Skydive or switch to Local Vosk.",
+                    "API Voice needs a saved Gemini API key. Configure it in Drago Ascends or switch to Local Vosk.",
                     Toast.LENGTH_LONG,
                 ).show()
             }

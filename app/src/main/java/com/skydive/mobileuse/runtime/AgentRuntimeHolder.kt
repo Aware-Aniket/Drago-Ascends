@@ -617,7 +617,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
         if (!granted) {
             Log.w(TAG, "Control pill Mic tap blocked: RECORD_AUDIO not granted; launching MainActivity")
             MobileUseAccessibilityService.instance?.overlayController?.let { controller ->
-                controller.showCaptionBanner("Grant microphone permission in Skydive", durationMs = 2000L)
+                controller.showCaptionBanner("Grant microphone permission in Drago Ascends", durationMs = 2000L)
                 controller.launchMainForVoiceCommand()
             }
             return

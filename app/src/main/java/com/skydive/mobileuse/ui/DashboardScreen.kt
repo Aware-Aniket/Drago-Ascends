@@ -507,7 +507,7 @@ fun DashboardScreen(
                     onTap = { triggerUnleash() },
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 when (heroMode) {
                     DragoHeroMode.IDLE -> {
@@ -705,8 +705,8 @@ fun DashboardScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (heroMode == DragoHeroMode.ACTIVE) {
                     Text(

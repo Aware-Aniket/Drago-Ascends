@@ -696,7 +696,7 @@ class OverlayController(
             Log.w(TAG, "Overlay pill Mic single-tap (#$nextCount): callback unbound, launching MainActivity")
             if (annotationCanvas != null && controlPill != null) {
                 annotationCanvas?.showCaptionBanner(
-                    text = "Open Skydive to arm voice",
+                    text = "Open Drago Ascends to arm voice",
                     position = CaptionPosition.BOTTOM,
                     durationMs = 1800L,
                 )
