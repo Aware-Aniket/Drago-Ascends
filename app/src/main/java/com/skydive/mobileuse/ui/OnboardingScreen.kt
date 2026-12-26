@@ -1,5 +1,12 @@
 package com.skydive.mobileuse.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -27,12 +34,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +70,30 @@ fun OnboardingScreen(
     onContinue: () -> Unit,
     onSkip: () -> Unit,
 ) {
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        entrance.animateTo(1f, animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing))
+    }
+    val infinite = rememberInfiniteTransition(label = "onboardingGlow")
+    val glowPulse by infinite.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "glowPulse",
+    )
+    val ctaGlow by infinite.animateFloat(
+        initialValue = 0.90f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "ctaGlow",
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -96,9 +131,17 @@ fun OnboardingScreen(
 
         Spacer(modifier = Modifier.weight(0.6f))
 
-        // Hero dragon head shield crest with subtle amber/cyan radial glow.
+        // Hero dragon head shield crest with subtle breathing amber/cyan radial glow.
         Box(
-            modifier = Modifier.size(216.dp),
+            modifier = Modifier
+                .size(228.dp)
+                .graphicsLayer {
+                    alpha = entrance.value
+                    translationY = (1f - entrance.value) * 32f
+                    val s = 0.94f + 0.06f * entrance.value
+                    scaleX = s
+                    scaleY = s
+                },
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -106,21 +149,23 @@ fun OnboardingScreen(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            MoltenAmber.copy(alpha = 0.20f),
-                            AstralCyan.copy(alpha = 0.10f),
+                            MoltenAmber.copy(alpha = 0.24f * glowPulse.coerceAtMost(1f)),
+                            AstralCyan.copy(alpha = 0.12f),
                             Color.Transparent,
                         ),
                         center = c,
-                        radius = size.minDimension * 0.50f,
+                        radius = (size.minDimension * 0.48f * glowPulse).coerceAtMost(size.minDimension * 0.56f),
                     ),
-                    radius = size.minDimension * 0.50f,
+                    radius = (size.minDimension * 0.48f * glowPulse).coerceAtMost(size.minDimension * 0.56f),
                     center = c,
                 )
             }
             Image(
-                painter = painterResource(R.drawable.ic_drago_shield_crest),
+                painter = painterResource(R.drawable.drago_crest_onboarding),
                 contentDescription = "Drago guardian shield crest",
-                modifier = Modifier.size(196.dp),
+                modifier = Modifier
+                    .size(214.dp)
+                    .radialFeatherMask(innerStop = 0.74f, outerStop = 0.99f),
             )
         }
 
@@ -241,33 +286,48 @@ fun OnboardingScreen(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // Full-width glowing MoltenAmber pill CTA.
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .clickable(onClick = onContinue),
-            shape = RoundedCornerShape(999.dp),
-            color = Color.Transparent,
-            shadowElevation = 10.dp,
+        // Full-width glowing MoltenAmber pill CTA with subtle ambient pulse.
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth(0.92f)
+                    .height(54.dp)
+                    .graphicsLayer { alpha = 0.35f * ctaGlow }
                     .background(
-                        Brush.verticalGradient(listOf(MoltenAmberBright, MoltenAmber)),
+                        Brush.radialGradient(listOf(MoltenAmber, Color.Transparent)),
+                        shape = RoundedCornerShape(999.dp),
                     ),
-                contentAlignment = Alignment.Center,
+            )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onContinue),
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Transparent,
+                shadowElevation = 10.dp,
             ) {
-                Text(
-                    text = "Continue",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                    ),
-                    color = ObsidianVoid,
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(listOf(MoltenAmberBright, MoltenAmber)),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Continue",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                        ),
+                        color = ObsidianVoid,
+                    )
+                }
             }
         }
 

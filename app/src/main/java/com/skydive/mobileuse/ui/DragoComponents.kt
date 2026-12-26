@@ -6,8 +6,10 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -15,6 +17,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,15 +40,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -52,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +78,7 @@ import com.skydive.mobileuse.ui.theme.MoltenAmber
 import com.skydive.mobileuse.ui.theme.ObsidianVoid
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 enum class DragoHeroMode {
@@ -237,14 +246,17 @@ fun <T> DragoSegmentedToggle(
                 val isSelected = value == selected
                 val bg by animateColorAsState(
                     targetValue = if (isSelected) accentColor.copy(alpha = 0.14f) else Color.Transparent,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                     label = "segBg",
                 )
                 val border by animateColorAsState(
                     targetValue = if (isSelected) accentColor else Color.Transparent,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                     label = "segBorder",
                 )
                 val textColor by animateColorAsState(
                     targetValue = if (isSelected) accentColor else DragoTextSecondary,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                     label = "segText",
                 )
                 Box(
@@ -280,18 +292,22 @@ fun DragoSwitch(
 ) {
     val trackColor by animateColorAsState(
         targetValue = if (checked) accentColor.copy(alpha = 0.25f) else Color(0xFF141824),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "swTrack",
     )
     val rimColor by animateColorAsState(
         targetValue = if (checked) accentColor else Color(0xFF333C52),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "swRim",
     )
     val thumbColor by animateColorAsState(
         targetValue = if (checked) accentColor else Color(0xFF475569),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "swThumb",
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 22.dp else 3.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
         label = "swThumbOff",
     )
 
@@ -325,10 +341,38 @@ fun DragoSwitch(
 }
 
 /**
- * Centerpiece Drago hero stage supporting all 3 Home states cleanly in pure vector + Canvas:
- *  - IDLE: Resting coiled dragon inside golden rune circle crossed by 4 dark chains.
- *  - AWAKENING: Shattering chains, cyan/amber spark burst, dragon breathing arc toward right edge.
- *  - ACTIVE: Concentric Astral Cyan rings with 4 broken ember-tipped corner chains.
+ * Applies a soft radial alpha fade mask so dark obsidian artwork melts seamlessly
+ * into `#080A0F` with zero visible rectangular image border.
+ */
+fun Modifier.radialFeatherMask(
+    innerStop: Float = 0.62f,
+    outerStop: Float = 0.99f,
+): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.Black,
+                    innerStop to Color.Black,
+                    outerStop to Color.Transparent,
+                ),
+                center = Offset(size.width / 2f, size.height / 2f),
+                radius = size.minDimension * 0.5f,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/**
+ * Studio-grade 60 fps Drago hero stage supporting all 3 Home states:
+ *  - IDLE: floating/breathing dragon, rotating 28 s golden rune ring, pulsing amber aura,
+ *    4 shimmering diagonal steel chains, spring press feedback (0.96x).
+ *  - AWAKENING (~850 ms): dragon overshoot pop, chains physically snapping & flying apart,
+ *    32 ember/cyan sparks, expanding shockwave ring, cyan->amber breath arc right toward pill.
+ *  - ACTIVE: hovering spread-wing dragon, 3 staggered expanding cyan sonar rings,
+ *    4 glowing ember-tipped broken corner chain stubs.
  */
 @Composable
 fun DragoRuneHero(
@@ -338,47 +382,100 @@ fun DragoRuneHero(
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val infinite = rememberInfiniteTransition(label = "dragoHero")
-    val slowRotate by infinite.animateFloat(
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.955f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
+        label = "heroPress",
+    )
+
+    val infinite = rememberInfiniteTransition(label = "dragoHero60")
+    val runeRotate by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 48_000, easing = LinearEasing),
+            animation = tween(durationMillis = 28_000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "runeRotate",
     )
-    val breatheScale by infinite.animateFloat(
-        initialValue = 0.985f,
-        targetValue = 1.03f,
+    val floatOffsetDp by infinite.animateFloat(
+        initialValue = -4f,
+        targetValue = 4f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "floatY",
+    )
+    val breatheScale by infinite.animateFloat(
+        initialValue = 0.99f,
+        targetValue = 1.022f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "breathe",
     )
-    val pulseRing by infinite.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
+    val auraPulse by infinite.animateFloat(
+        initialValue = 0.78f,
+        targetValue = 1.12f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
-        label = "pulseRing",
+        label = "aura",
+    )
+    val sonarPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "sonar",
+    )
+    val shimmerPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmer",
     )
 
-    val stageSize = 310.dp
+    // Pre-computed deterministic spark vectors (32 ember & cyan particles).
+    val sparks = remember {
+        List(32) { i ->
+            val angleDeg = (i * 11.25) + ((i % 5) * 3.2 - 6.4)
+            val speed = 0.48f + ((i * 37) % 10) * 0.058f
+            val sizeDp = 1.8f + ((i * 13) % 4) * 0.65f
+            Triple(angleDeg * PI / 180.0, speed, sizeDp)
+        }
+    }
+
+    val stageSize = 326.dp
     Box(
         modifier = modifier
             .size(stageSize)
-            .clickable(onClick = onTap),
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onTap,
+            ),
         contentAlignment = Alignment.Center,
     ) {
+        // Layer 1: Ambient aura, golden rune ring, sonar rings & shockwave behind dragon.
         Canvas(modifier = Modifier.fillMaxSize()) {
             val c = Offset(size.width / 2f, size.height / 2f)
             val baseR = size.minDimension * 0.34f
 
-            // Ambient radial halo
             val auraColor = when (mode) {
                 DragoHeroMode.IDLE -> MoltenAmber
                 DragoHeroMode.AWAKENING -> AstralCyan
@@ -386,139 +483,108 @@ fun DragoRuneHero(
             }
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(auraColor.copy(alpha = 0.24f), auraColor.copy(alpha = 0.06f), Color.Transparent),
+                    colors = listOf(
+                        auraColor.copy(alpha = 0.28f * auraPulse.coerceAtMost(1.05f)),
+                        auraColor.copy(alpha = 0.08f),
+                        Color.Transparent,
+                    ),
                     center = c,
-                    radius = size.minDimension * 0.48f,
+                    radius = (size.minDimension * 0.47f * auraPulse).coerceAtMost(size.minDimension * 0.50f),
                 ),
-                radius = size.minDimension * 0.48f,
+                radius = (size.minDimension * 0.47f * auraPulse).coerceAtMost(size.minDimension * 0.50f),
                 center = c,
             )
 
             when (mode) {
                 DragoHeroMode.IDLE -> {
-                    // Golden rune circle with rotating tick marks & rune dashes.
+                    // Rotating golden rune ring.
                     drawCircle(
-                        color = MoltenAmber.copy(alpha = 0.55f),
+                        color = MoltenAmber.copy(alpha = 0.58f),
                         radius = baseR,
                         center = c,
                         style = Stroke(width = 2.dp.toPx()),
                     )
                     drawCircle(
-                        color = MoltenAmber.copy(alpha = 0.32f),
-                        radius = baseR * 0.85f,
+                        color = MoltenAmber.copy(alpha = 0.30f),
+                        radius = baseR * 0.855f,
                         center = c,
                         style = Stroke(width = 1.2.dp.toPx()),
                     )
-                    rotate(degrees = slowRotate, pivot = c) {
+                    rotate(degrees = runeRotate, pivot = c) {
                         for (i in 0 until 24) {
                             val angle = (i * 15.0) * PI / 180.0
                             val r1 = baseR * 0.875f
                             val r2 = baseR * if (i % 3 == 0) 0.985f else 0.945f
                             drawLine(
-                                color = MoltenAmber.copy(alpha = if (i % 3 == 0) 0.72f else 0.38f),
+                                color = MoltenAmber.copy(alpha = if (i % 3 == 0) 0.78f else 0.36f),
                                 start = Offset(c.x + (r1 * cos(angle)).toFloat(), c.y + (r1 * sin(angle)).toFloat()),
                                 end = Offset(c.x + (r2 * cos(angle)).toFloat(), c.y + (r2 * sin(angle)).toFloat()),
-                                strokeWidth = (if (i % 3 == 0) 2.dp else 1.2.dp).toPx(),
+                                strokeWidth = (if (i % 3 == 0) 2.2.dp else 1.2.dp).toPx(),
                                 cap = StrokeCap.Round,
                             )
                         }
                     }
-                    // 4 diagonal dark armored chains binding the rune circle.
-                    drawDiagonalChain(from = Offset(0f, 0f), to = Offset(c.x - baseR * 0.62f, c.y - baseR * 0.62f), ember = false)
-                    drawDiagonalChain(from = Offset(size.width, 0f), to = Offset(c.x + baseR * 0.62f, c.y - baseR * 0.62f), ember = false)
-                    drawDiagonalChain(from = Offset(0f, size.height), to = Offset(c.x - baseR * 0.62f, c.y + baseR * 0.62f), ember = false)
-                    drawDiagonalChain(from = Offset(size.width, size.height), to = Offset(c.x + baseR * 0.62f, c.y + baseR * 0.62f), ember = false)
                 }
 
                 DragoHeroMode.AWAKENING -> {
                     val p = awakeningProgress.coerceIn(0f, 1f)
-                    val ringR = baseR * (0.95f + 0.14f * p)
+                    // Expanding Astral Cyan -> Molten Amber shockwave ring.
+                    val waveR = baseR * (0.45f + 1.15f * p)
                     drawCircle(
                         brush = Brush.sweepGradient(
                             colors = listOf(AstralCyan, MoltenAmber, AstralCyan),
                             center = c,
                         ),
-                        radius = ringR,
+                        radius = waveR,
                         center = c,
-                        style = Stroke(width = (2.6.dp).toPx()),
+                        style = Stroke(width = (5.5.dp * (1f - 0.65f * p)).toPx()),
+                        alpha = (1f - p * 0.85f).coerceIn(0f, 1f),
                     )
-                    // Chains shattering outward from center.
-                    val retract = 0.25f * p
-                    drawDiagonalChain(from = Offset(0f, 0f), to = Offset(c.x - baseR * (0.72f + retract), c.y - baseR * (0.72f + retract)), ember = true)
-                    drawDiagonalChain(from = Offset(size.width, 0f), to = Offset(c.x + baseR * (0.72f + retract), c.y - baseR * (0.72f + retract)), ember = true)
-                    drawDiagonalChain(from = Offset(0f, size.height), to = Offset(c.x - baseR * (0.72f + retract), c.y + baseR * (0.72f + retract)), ember = true)
-                    drawDiagonalChain(from = Offset(size.width, size.height), to = Offset(c.x + baseR * (0.72f + retract), c.y + baseR * (0.72f + retract)), ember = true)
-
-                    // Cyan -> Amber energy breath arc sweeping right toward edge dock.
-                    val arcEnd = Offset(size.width * (0.58f + 0.42f * p), c.y + size.height * 0.05f)
-                    val arcPath = Path().apply {
-                        moveTo(c.x + 12.dp.toPx(), c.y - 22.dp.toPx())
-                        quadraticTo(c.x + 70.dp.toPx(), c.y - 78.dp.toPx() * (1f - p * 0.3f), arcEnd.x, arcEnd.y)
-                    }
-                    drawPath(
-                        path = arcPath,
-                        brush = Brush.linearGradient(
-                            colors = listOf(AstralCyan, MoltenAmber),
-                            start = c,
-                            end = arcEnd,
-                        ),
-                        style = Stroke(width = (6.dp * (1f - 0.3f * p)).toPx(), cap = StrokeCap.Round),
-                        alpha = 0.9f,
+                    drawCircle(
+                        color = AstralCyan.copy(alpha = (0.65f * (1f - p)).coerceIn(0f, 1f)),
+                        radius = baseR * (0.72f + 0.55f * p),
+                        center = c,
+                        style = Stroke(width = 2.dp.toPx()),
                     )
-                    // Spark particles bursting outward.
-                    for (i in 0 until 14) {
-                        val ang = (i * 25.7 + 12.0) * PI / 180.0
-                        val r = baseR * (0.55f + 0.52f * p)
-                        val pt = Offset(c.x + (r * cos(ang)).toFloat(), c.y + (r * sin(ang)).toFloat())
-                        drawCircle(
-                            color = if (i % 2 == 0) MoltenAmber else AstralCyan,
-                            radius = (2.8.dp * (1f - 0.35f * p)).toPx(),
-                            center = pt,
-                            alpha = (1f - 0.4f * p).coerceIn(0f, 1f),
-                        )
-                    }
                 }
 
                 DragoHeroMode.ACTIVE -> {
-                    // Concentric glowing Astral Cyan rings (matches 105800224_1798251683798876.png).
+                    // 3 staggered concentric Astral Cyan sonar rings softly expanding outward.
+                    for (i in 0 until 3) {
+                        val phase = (sonarPhase + i / 3f) % 1f
+                        val ringR = baseR * (0.62f + 0.72f * phase)
+                        val ringAlpha = ((1f - phase) * 0.58f).coerceIn(0f, 0.58f)
+                        drawCircle(
+                            color = accentColor.copy(alpha = ringAlpha),
+                            radius = ringR,
+                            center = c,
+                            style = Stroke(width = (2.4.dp * (1f - 0.45f * phase)).toPx()),
+                        )
+                    }
+                    // Crisp inner anchor halo.
                     drawCircle(
-                        color = accentColor.copy(alpha = 0.16f),
-                        radius = baseR * 1.18f * pulseRing,
+                        color = accentColor.copy(alpha = 0.42f),
+                        radius = baseR * 0.90f,
                         center = c,
-                        style = Stroke(width = 1.4.dp.toPx()),
+                        style = Stroke(width = 1.6.dp.toPx()),
                     )
-                    drawCircle(
-                        color = accentColor.copy(alpha = 0.65f),
-                        radius = baseR * 0.96f,
-                        center = c,
-                        style = Stroke(width = 2.6.dp.toPx()),
-                    )
-                    drawCircle(
-                        color = accentColor.copy(alpha = 0.35f),
-                        radius = baseR * 0.80f,
-                        center = c,
-                        style = Stroke(width = 1.5.dp.toPx()),
-                    )
-                    // 4 broken ember-tipped chains tucked in the 4 corners.
-                    val inset = 22.dp.toPx()
-                    val stub = 42.dp.toPx()
-                    drawDiagonalChain(from = Offset(inset, inset), to = Offset(inset + stub, inset + stub), ember = true)
-                    drawDiagonalChain(from = Offset(size.width - inset, inset), to = Offset(size.width - inset - stub, inset + stub), ember = true)
-                    drawDiagonalChain(from = Offset(inset, size.height - inset), to = Offset(inset + stub, size.height - inset - stub), ember = true)
-                    drawDiagonalChain(from = Offset(size.width - inset, size.height - inset), to = Offset(size.width - inset - stub, size.height - inset - stub), ember = true)
                 }
             }
         }
 
-        // Crisp dragon vector centered inside the rune/ring stage.
+        // Layer 2: Dragon artwork blended seamlessly onto #080A0F via radial edge mask.
         val dragonRes = when (mode) {
-            DragoHeroMode.IDLE -> R.drawable.ic_drago_resting
-            DragoHeroMode.AWAKENING, DragoHeroMode.ACTIVE -> R.drawable.ic_drago_active
+            DragoHeroMode.IDLE -> R.drawable.drago_hero_idle
+            DragoHeroMode.AWAKENING, DragoHeroMode.ACTIVE -> R.drawable.drago_hero_active
         }
-        val dragonScale = when (mode) {
-            DragoHeroMode.IDLE -> breatheScale
-            DragoHeroMode.AWAKENING -> 0.95f + 0.14f * awakeningProgress
-            DragoHeroMode.ACTIVE -> breatheScale
+        val overshootScale = if (mode == DragoHeroMode.AWAKENING) {
+            val p = awakeningProgress.coerceIn(0f, 1f)
+            when {
+                p < 0.45f -> 0.94f + (p / 0.45f) * 0.12f // 0.94 -> 1.06 overshoot
+                else -> 1.06f - ((p - 0.45f) / 0.55f) * 0.06f // 1.06 -> 1.00 settle
+            }
+        } else {
+            breatheScale
         }
         Image(
             painter = painterResource(dragonRes),
@@ -527,51 +593,227 @@ fun DragoRuneHero(
                 DragoHeroMode.AWAKENING -> "Drago awakening"
                 DragoHeroMode.ACTIVE -> "Drago active — tap to pause or stop listening"
             },
+            contentScale = ContentScale.Fit,
             modifier = Modifier
-                .size(if (mode == DragoHeroMode.IDLE) 196.dp else 212.dp)
+                .size(if (mode == DragoHeroMode.IDLE) 216.dp else 238.dp)
                 .graphicsLayer {
-                    scaleX = dragonScale
-                    scaleY = dragonScale
-                },
+                    scaleX = overshootScale
+                    scaleY = overshootScale
+                    translationY = if (mode == DragoHeroMode.AWAKENING) {
+                        -8.dp.toPx() * (1f - awakeningProgress * 0.4f)
+                    } else {
+                        floatOffsetDp.dp.toPx()
+                    }
+                }
+                .radialFeatherMask(innerStop = 0.76f, outerStop = 0.99f),
         )
+
+        // Layer 3: Dynamic metallic chains, shattering shards, spark burst & breath arc OVER dragon.
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val baseR = size.minDimension * 0.34f
+            val cornerMargin = 8.dp.toPx()
+
+            when (mode) {
+                DragoHeroMode.IDLE -> {
+                    val tension = if (isPressed) 0.57f else 0.62f
+                    val shimmer = if (isPressed) 1f else (0.55f + 0.45f * sin(shimmerPhase * 2f * PI).toFloat())
+                    drawSteelChain(
+                        from = Offset(cornerMargin, cornerMargin),
+                        to = Offset(c.x - baseR * tension, c.y - baseR * tension),
+                        ember = false,
+                        shimmer = shimmer,
+                    )
+                    drawSteelChain(
+                        from = Offset(size.width - cornerMargin, cornerMargin),
+                        to = Offset(c.x + baseR * tension, c.y - baseR * tension),
+                        ember = false,
+                        shimmer = shimmer,
+                    )
+                    drawSteelChain(
+                        from = Offset(cornerMargin, size.height - cornerMargin),
+                        to = Offset(c.x - baseR * tension, c.y + baseR * tension),
+                        ember = false,
+                        shimmer = shimmer,
+                    )
+                    drawSteelChain(
+                        from = Offset(size.width - cornerMargin, size.height - cornerMargin),
+                        to = Offset(c.x + baseR * tension, c.y + baseR * tension),
+                        ember = false,
+                        shimmer = shimmer,
+                    )
+                }
+
+                DragoHeroMode.AWAKENING -> {
+                    val p = awakeningProgress.coerceIn(0f, 1f)
+                    val easeOut = 1f - (1f - p) * (1f - p)
+                    val gravity = 28.dp.toPx() * p * p
+                    val retract = 0.34f * easeOut
+                    val chainAlpha = (1f - p * 0.72f).coerceIn(0.2f, 1f)
+
+                    // 4 snapped chains retracting toward the corners with slight gravity drop.
+                    drawSteelChain(
+                        from = Offset(cornerMargin, cornerMargin),
+                        to = Offset(c.x - baseR * (0.72f + retract), c.y - baseR * (0.72f + retract) + gravity),
+                        ember = true,
+                        shimmer = 1f,
+                        alpha = chainAlpha,
+                    )
+                    drawSteelChain(
+                        from = Offset(size.width - cornerMargin, cornerMargin),
+                        to = Offset(c.x + baseR * (0.72f + retract), c.y - baseR * (0.72f + retract) + gravity),
+                        ember = true,
+                        shimmer = 1f,
+                        alpha = chainAlpha,
+                    )
+                    drawSteelChain(
+                        from = Offset(cornerMargin, size.height - cornerMargin),
+                        to = Offset(c.x - baseR * (0.72f + retract), c.y + baseR * (0.72f + retract) + gravity * 0.6f),
+                        ember = true,
+                        shimmer = 1f,
+                        alpha = chainAlpha,
+                    )
+                    drawSteelChain(
+                        from = Offset(size.width - cornerMargin, size.height - cornerMargin),
+                        to = Offset(c.x + baseR * (0.72f + retract), c.y + baseR * (0.72f + retract) + gravity * 0.6f),
+                        ember = true,
+                        shimmer = 1f,
+                        alpha = chainAlpha,
+                    )
+
+                    // Flying spinning broken center link shards.
+                    val shardDirs = listOf(
+                        Offset(-1f, -0.8f),
+                        Offset(1f, -0.9f),
+                        Offset(-0.9f, 0.75f),
+                        Offset(1f, 0.8f),
+                    )
+                    shardDirs.forEachIndexed { idx, dir ->
+                        val shardCenter = Offset(
+                            c.x + dir.x * baseR * (0.55f + 0.52f * easeOut),
+                            c.y + dir.y * baseR * (0.55f + 0.42f * easeOut) + gravity * 1.15f,
+                        )
+                        rotate(degrees = (if (idx % 2 == 0) 1f else -1f) * p * 320f, pivot = shardCenter) {
+                            drawRoundRect(
+                                color = MoltenAmber.copy(alpha = (1f - p).coerceIn(0f, 1f)),
+                                topLeft = Offset(shardCenter.x - 7.dp.toPx(), shardCenter.y - 3.dp.toPx()),
+                                size = Size(14.dp.toPx(), 6.dp.toPx()),
+                                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                                style = Stroke(width = 2.dp.toPx()),
+                            )
+                        }
+                    }
+
+                    // 32 ember & cyan spark particles bursting outward.
+                    sparks.forEachIndexed { idx, (rad, speed, sizeDp) ->
+                        val dist = baseR * (0.35f + speed * 1.15f * easeOut)
+                        val pt = Offset(
+                            c.x + (dist * cos(rad)).toFloat(),
+                            c.y + (dist * sin(rad)).toFloat() + gravity * 0.45f,
+                        )
+                        val sparkAlpha = (1f - p * 0.88f).coerceIn(0f, 1f)
+                        drawCircle(
+                            color = if (idx % 2 == 0) MoltenAmber else AstralCyan,
+                            radius = (sizeDp.dp * (1f - 0.35f * p)).toPx(),
+                            center = pt,
+                            alpha = sparkAlpha,
+                        )
+                    }
+
+                    // Cyan -> Amber energy breath arc sweeping right toward floating pill dock.
+                    val arcEnd = Offset(size.width * (0.58f + 0.42f * easeOut), c.y + size.height * 0.04f)
+                    val arcPath = Path().apply {
+                        moveTo(c.x + 12.dp.toPx(), c.y - 20.dp.toPx())
+                        quadraticTo(
+                            c.x + 76.dp.toPx(),
+                            c.y - 82.dp.toPx() * (1f - 0.35f * easeOut),
+                            arcEnd.x,
+                            arcEnd.y,
+                        )
+                    }
+                    drawPath(
+                        path = arcPath,
+                        brush = Brush.linearGradient(
+                            colors = listOf(AstralCyan, MoltenAmber),
+                            start = c,
+                            end = arcEnd,
+                        ),
+                        style = Stroke(width = (8.dp * (1f - 0.35f * easeOut)).toPx(), cap = StrokeCap.Round),
+                        alpha = 0.35f * (1f - p * 0.3f),
+                    )
+                    drawPath(
+                        path = arcPath,
+                        brush = Brush.linearGradient(
+                            colors = listOf(AstralCyan, MoltenAmber),
+                            start = c,
+                            end = arcEnd,
+                        ),
+                        style = Stroke(width = (4.dp * (1f - 0.25f * easeOut)).toPx(), cap = StrokeCap.Round),
+                        alpha = 0.92f * (1f - p * 0.25f),
+                    )
+                }
+
+                DragoHeroMode.ACTIVE -> {
+                    // 4 broken ember-tipped chain stubs tucked cleanly into the 4 corners.
+                    val inset = 16.dp.toPx()
+                    val stub = 44.dp.toPx()
+                    val emberPulse = 0.72f + 0.28f * sin(shimmerPhase * 2f * PI).toFloat()
+                    drawSteelChain(Offset(inset, inset), Offset(inset + stub, inset + stub), ember = true, shimmer = emberPulse)
+                    drawSteelChain(Offset(size.width - inset, inset), Offset(size.width - inset - stub, inset + stub), ember = true, shimmer = emberPulse)
+                    drawSteelChain(Offset(inset, size.height - inset), Offset(inset + stub, size.height - inset - stub), ember = true, shimmer = emberPulse)
+                    drawSteelChain(Offset(size.width - inset, size.height - inset), Offset(size.width - inset - stub, size.height - inset - stub), ember = true, shimmer = emberPulse)
+                }
+            }
+        }
     }
 }
 
-private fun DrawScope.drawDiagonalChain(
+private fun DrawScope.drawSteelChain(
     from: Offset,
     to: Offset,
     ember: Boolean,
+    shimmer: Float = 0.7f,
+    alpha: Float = 1f,
 ) {
     val dx = to.x - from.x
     val dy = to.y - from.y
     val links = 4
     for (i in 0 until links) {
         val t0 = i.toFloat() / links
-        val t1 = (i + 0.8f) / links
+        val t1 = (i + 0.84f) / links
         val p0 = Offset(from.x + dx * t0, from.y + dy * t0)
         val p1 = Offset(from.x + dx * t1, from.y + dy * t1)
         val angle = kotlin.math.atan2(dy, dx) * (180.0 / PI)
         val mid = Offset((p0.x + p1.x) / 2f, (p0.y + p1.y) / 2f)
-        val linkLen = kotlin.math.hypot(p1.x - p0.x, p1.y - p0.y).coerceAtLeast(10f)
+        val linkLen = hypot(p1.x - p0.x, p1.y - p0.y).coerceAtLeast(10f)
+        val isTip = ember && i == links - 1
         rotate(degrees = angle.toFloat(), pivot = mid) {
             drawRoundRect(
-                color = Color(0xFF10131B),
-                topLeft = Offset(mid.x - linkLen / 2f, mid.y - 4.5.dp.toPx()),
-                size = Size(linkLen, 9.dp.toPx()),
+                color = Color(0xFF0C0F16).copy(alpha = alpha),
+                topLeft = Offset(mid.x - linkLen / 2f, mid.y - 4.8.dp.toPx()),
+                size = Size(linkLen, 9.6.dp.toPx()),
                 cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
             )
             drawRoundRect(
-                color = if (ember && i == links - 1) MoltenAmber else Color(0xFF475569),
-                topLeft = Offset(mid.x - linkLen / 2f, mid.y - 4.5.dp.toPx()),
-                size = Size(linkLen, 9.dp.toPx()),
+                color = (if (isTip) MoltenAmber else Color(0xFF475569).copy(alpha = 0.78f + 0.22f * shimmer)).copy(alpha = alpha),
+                topLeft = Offset(mid.x - linkLen / 2f, mid.y - 4.8.dp.toPx()),
+                size = Size(linkLen, 9.6.dp.toPx()),
                 cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                style = Stroke(width = 1.6.dp.toPx()),
+                style = Stroke(width = 1.9.dp.toPx()),
             )
         }
     }
     if (ember) {
-        drawCircle(color = MoltenAmber.copy(alpha = 0.45f), radius = 10.dp.toPx(), center = to)
-        drawCircle(color = MoltenAmber, radius = 3.2.dp.toPx(), center = to)
+        drawCircle(
+            color = MoltenAmber.copy(alpha = 0.42f * shimmer * alpha),
+            radius = 12.dp.toPx(),
+            center = to,
+        )
+        drawCircle(
+            color = MoltenAmber.copy(alpha = alpha),
+            radius = 3.4.dp.toPx(),
+            center = to,
+        )
     }
 }
 
@@ -589,6 +831,42 @@ fun DragoDashedCircle(
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
             ),
         )
+    }
+}
+
+/**
+ * Animated sweeping ring indicator used on the active Step Timeline row.
+ */
+@Composable
+fun DragoActiveStepRing(
+    color: Color = AstralCyan,
+    size: Dp = 14.dp,
+) {
+    val infinite = rememberInfiniteTransition(label = "stepSweep")
+    val angle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "sweepAngle",
+    )
+    Canvas(modifier = Modifier.size(size)) {
+        drawCircle(
+            color = color.copy(alpha = 0.25f),
+            radius = this.size.minDimension / 2f - 1.dp.toPx(),
+            style = Stroke(width = 2.dp.toPx()),
+        )
+        rotate(degrees = angle) {
+            drawArc(
+                color = color,
+                startAngle = -90f,
+                sweepAngle = 140f,
+                useCenter = false,
+                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+            )
+        }
     }
 }
 

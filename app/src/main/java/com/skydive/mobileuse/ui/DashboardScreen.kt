@@ -1,7 +1,14 @@
 package com.skydive.mobileuse.ui
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -200,9 +207,12 @@ fun DashboardScreen(
     onSubmitDirectCommand: (String) -> Unit = { _ -> },
     onCompleteOnboarding: () -> Unit = {},
     onReplayOnboarding: () -> Unit = {},
+    onSoundEffectsToggled: (Boolean) -> Unit = {},
+    onPlayChainBreakSfx: () -> Unit = {},
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var isAwakening by remember { mutableStateOf(false) }
+    var chainBreakSfxPlayedForCycle by remember { mutableStateOf(false) }
     val awakeningAnim = remember { Animatable(0f) }
     val uiScope = rememberCoroutineScope()
     var homePromptDraft by rememberSaveable { mutableStateOf("") }
@@ -218,6 +228,12 @@ fun DashboardScreen(
     val isVoiceLive = voice.continuousMode || voice.phase == VoicePhase.LISTENING || voice.voskAudioStreamOpen
     val isActiveSession = isVoiceLive || snap.isRunning || snap.state == OrchestratorState.PAUSED_USER_OVERRIDE
 
+    LaunchedEffect(isActiveSession, isAwakening) {
+        if (!isActiveSession && !isAwakening) {
+            chainBreakSfxPlayedForCycle = false
+        }
+    }
+
     val (statusLabel, statusColor) = when {
         isAwakening -> "Awakening" to AstralCyan
         snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> "Paused" to MoltenAmber
@@ -232,6 +248,11 @@ fun DashboardScreen(
     fun triggerUnleash() {
         val turnOn = !isVoiceLive && !snap.isRunning
         if (turnOn) {
+            // Play chain-breaking SFX strictly once on Idle -> Awakening unleash.
+            if (!chainBreakSfxPlayedForCycle) {
+                chainBreakSfxPlayedForCycle = true
+                onPlayChainBreakSfx()
+            }
             // Start continuous voice IMMEDIATELY without blocking on animation!
             onContinuousVoiceModeToggled(true)
             isAwakening = true
@@ -239,7 +260,7 @@ fun DashboardScreen(
                 awakeningAnim.snapTo(0f)
                 awakeningAnim.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+                    animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
                 )
                 isAwakening = false
             }
@@ -264,7 +285,28 @@ fun DashboardScreen(
         return
     }
 
-    if (showSettings) {
+    AnimatedContent(
+        targetState = showSettings,
+        transitionSpec = {
+            if (targetState) {
+                // Opening Settings: slide in from right (+20%) + fade in (240 ms)
+                (slideInHorizontally(
+                    initialOffsetX = { fullWidth -> (fullWidth * 0.20f).toInt() },
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                ) + fadeIn(animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing))) togetherWith
+                    fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing))
+            } else {
+                // Closing Settings: slide out to right (+20%) + fade out (200 ms)
+                fadeIn(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)) togetherWith
+                    (slideOutHorizontally(
+                        targetOffsetX = { fullWidth -> (fullWidth * 0.20f).toInt() },
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    ) + fadeOut(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)))
+            }
+        },
+        label = "settingsNav",
+    ) { inSettings ->
+    if (inSettings) {
         DragoSettingsScreen(
             uiState = uiState,
             statusLabel = statusLabel,
@@ -280,6 +322,7 @@ fun DashboardScreen(
             onTestCloudApi = onTestCloudApi,
             onContinuousEngineModeSelected = onContinuousEngineModeSelected,
             onOrchestratorSpeakToggled = onOrchestratorSpeakToggled,
+            onSoundEffectsToggled = onSoundEffectsToggled,
             onContinuousMidTaskModeSelected = onContinuousMidTaskModeSelected,
             onPacingSelected = onPacingSelected,
             onAddQuickSettingsTile = onAddQuickSettingsTile,
@@ -543,8 +586,8 @@ fun DashboardScreen(
                         )
                         Spacer(modifier = Modifier.height(18.dp))
 
-                        // Step Timeline Card (matches 105800224_1798251683798876.png).
-                        DragoGlassCard {
+                        // Step Timeline Card (matches 105800224_1798251683798876.png) with smooth height transitions.
+                        DragoGlassCard(modifier = Modifier.animateContentSize(animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))) {
                             val completed = uiState.orchestrator.recentActivity.take(2)
                             if (completed.isEmpty() && !snap.isRunning) {
                                 Row(
@@ -613,12 +656,7 @@ fun DashboardScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(13.dp)
-                                                .clip(CircleShape)
-                                                .border(2.2.dp, AstralCyan, CircleShape),
-                                        )
+                                        DragoActiveStepRing(color = AstralCyan, size = 14.dp)
                                         Text(
                                             text = snap.lastActionSummary ?: "Observing screen…",
                                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
@@ -839,6 +877,7 @@ fun DashboardScreen(
             }
         }
     }
+    } // end AnimatedContent(settingsNav)
 
     if (uiState.overlayLab.showTextCommandSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

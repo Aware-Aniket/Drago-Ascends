@@ -96,6 +96,7 @@ fun DragoSettingsScreen(
     onTestCloudApi: (String) -> Unit,
     onContinuousEngineModeSelected: (ContinuousEngineMode) -> Unit,
     onOrchestratorSpeakToggled: (Boolean) -> Unit,
+    onSoundEffectsToggled: (Boolean) -> Unit = {},
     onContinuousMidTaskModeSelected: (ContinuousMidTaskMode) -> Unit,
     onPacingSelected: (GesturePacing) -> Unit,
     onAddQuickSettingsTile: () -> Unit,
@@ -276,6 +277,25 @@ fun DragoSettingsScreen(
                             checked = uiState.orchestrator.speakReplies,
                             onCheckedChange = onOrchestratorSpeakToggled,
                             accentColor = AstralCyan,
+                        )
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = HairlineRim)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Sound effects",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                            color = DragoTextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        DragoSwitch(
+                            checked = uiState.soundEffectsEnabled,
+                            onCheckedChange = onSoundEffectsToggled,
+                            accentColor = MoltenAmber,
                         )
                     }
                     HorizontalDivider(thickness = 1.dp, color = HairlineRim)

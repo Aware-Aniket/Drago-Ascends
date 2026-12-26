@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.SoundPool
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -44,6 +46,9 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: DashboardViewModel by viewModels()
     private var qsTileStatus by mutableStateOf<String?>(null)
+    private var soundPool: SoundPool? = null
+    private var chainBreakSoundId: Int = 0
+    private var chainBreakLoaded: Boolean = false
 
     private val requestAudioPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -86,6 +91,7 @@ class MainActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         Log.d(TAG, "MainActivity created (SDK ${Build.VERSION.SDK_INT})")
+        initChainBreakSoundPool()
         refreshSystemStatus()
         consumeOverlayIntent(intent)
 
@@ -183,6 +189,8 @@ class MainActivity : ComponentActivity() {
                     onSubmitDirectCommand = viewModel::submitDirectCommand,
                     onCompleteOnboarding = viewModel::completeOnboarding,
                     onReplayOnboarding = viewModel::replayOnboarding,
+                    onSoundEffectsToggled = viewModel::onSoundEffectsToggled,
+                    onPlayChainBreakSfx = ::playChainBreakSfx,
                 )
             }
         }
@@ -365,6 +373,47 @@ class MainActivity : ComponentActivity() {
         return enabledServices.split(':').any { entry ->
             entry.equals(expectedFlat, ignoreCase = true) ||
                 entry.equals(expectedShort, ignoreCase = true)
+        }
+    }
+
+    override fun onDestroy() {
+        soundPool?.release()
+        soundPool = null
+        chainBreakLoaded = false
+        chainBreakSoundId = 0
+        super.onDestroy()
+    }
+
+    private fun initChainBreakSoundPool() {
+        try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val pool = SoundPool.Builder()
+                .setMaxStreams(1)
+                .setAudioAttributes(attrs)
+                .build()
+            pool.setOnLoadCompleteListener { _, sampleId, status ->
+                if (sampleId == chainBreakSoundId && status == 0) {
+                    chainBreakLoaded = true
+                }
+            }
+            chainBreakSoundId = pool.load(this, R.raw.chain_break, 1)
+            soundPool = pool
+        } catch (e: Exception) {
+            Log.w(TAG, "SoundPool init skipped: ${e.message}")
+        }
+    }
+
+    private fun playChainBreakSfx() {
+        if (!viewModel.uiState.value.soundEffectsEnabled) return
+        val pool = soundPool ?: return
+        if (!chainBreakLoaded || chainBreakSoundId == 0) return
+        try {
+            pool.play(chainBreakSoundId, 0.85f, 0.85f, 1, 0, 1.0f)
+        } catch (e: Exception) {
+            Log.w(TAG, "SoundPool play skipped: ${e.message}")
         }
     }
 

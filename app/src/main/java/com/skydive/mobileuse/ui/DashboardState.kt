@@ -104,6 +104,7 @@ data class Phase7OrchestratorUiState(
 data class DashboardUiState(
     val accessibilityEnabled: Boolean = false,
     val onboardingCompleted: Boolean = false,
+    val soundEffectsEnabled: Boolean = true,
     val audioPermissionGranted: Boolean = false,
     val notificationsPermissionGranted: Boolean = false,
     val notificationsRuntimeRequired: Boolean = true,

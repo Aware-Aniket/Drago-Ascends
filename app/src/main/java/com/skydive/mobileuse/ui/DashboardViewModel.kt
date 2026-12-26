@@ -116,6 +116,7 @@ class DashboardViewModel(
                         hasApiKey = s.hasApiKey,
                         pacing = s.pacing,
                         onboardingCompleted = s.onboardingCompleted,
+                        soundEffectsEnabled = s.soundEffectsEnabled,
                         orchestrator = current.orchestrator.copy(
                             thinkEnabled = s.thinkEnabled,
                             visionModeEnabled = s.visionModeEnabled,
@@ -215,6 +216,7 @@ class DashboardViewModel(
         val s = runtime.settings.value
         return DashboardUiState(
             onboardingCompleted = s.onboardingCompleted,
+            soundEffectsEnabled = s.soundEffectsEnabled,
             providerMode = s.providerMode,
             baseUrl = s.localBaseUrl,
             modelId = s.localModelId,
@@ -775,6 +777,10 @@ class DashboardViewModel(
 
     fun replayOnboarding() {
         runtime.setOnboardingCompleted(false)
+    }
+
+    fun onSoundEffectsToggled(enabled: Boolean) {
+        runtime.setSoundEffectsEnabled(enabled)
     }
 
     fun stopOrchestratorTask(reason: String = "Stopped from Dashboard") {
