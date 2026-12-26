@@ -127,6 +127,7 @@ import com.skydive.mobileuse.ui.theme.LocalStatusPalette
 import com.skydive.mobileuse.ui.theme.MoltenAmber
 import com.skydive.mobileuse.ui.theme.MoltenAmberBright
 import com.skydive.mobileuse.ui.theme.ObsidianVoid
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -212,7 +213,7 @@ fun DashboardScreen(
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var isAwakening by remember { mutableStateOf(false) }
-    var chainBreakSfxPlayedForCycle by remember { mutableStateOf(false) }
+    var awakeningJob by remember { mutableStateOf<Job?>(null) }
     val awakeningAnim = remember { Animatable(0f) }
     val uiScope = rememberCoroutineScope()
     var homePromptDraft by rememberSaveable { mutableStateOf("") }
@@ -223,16 +224,21 @@ fun DashboardScreen(
         }
     }
 
+    // Clear Home awakening state whenever the floating pill STOP or hardware kill switch fires.
+    LaunchedEffect(uiState.overlayLab.stopCount) {
+        if (uiState.overlayLab.stopCount > 0 && isAwakening) {
+            awakeningJob?.cancel()
+            awakeningJob = null
+            isAwakening = false
+            awakeningAnim.snapTo(0f)
+            android.util.Log.d("MobileUse", "Home cleared awakening on external STOP #${uiState.overlayLab.stopCount}")
+        }
+    }
+
     val snap = uiState.orchestrator.snapshot
     val voice = uiState.voiceLoopback.voice
     val isVoiceLive = voice.continuousMode || voice.phase == VoicePhase.LISTENING || voice.voskAudioStreamOpen
     val isActiveSession = isVoiceLive || snap.isRunning || snap.state == OrchestratorState.PAUSED_USER_OVERRIDE
-
-    LaunchedEffect(isActiveSession, isAwakening) {
-        if (!isActiveSession && !isAwakening) {
-            chainBreakSfxPlayedForCycle = false
-        }
-    }
 
     val (statusLabel, statusColor) = when {
         isAwakening -> "Awakening" to AstralCyan
@@ -245,32 +251,34 @@ fun DashboardScreen(
         else -> "Ready" to EmeraldAct
     }
 
+    fun stopEverything(reason: String) {
+        awakeningJob?.cancel()
+        awakeningJob = null
+        isAwakening = false
+        uiScope.launch { awakeningAnim.snapTo(0f) }
+        android.util.Log.d("MobileUse", "Home STOP fired: $reason")
+        onStopOrchestratorTask()
+    }
+
     fun triggerUnleash() {
-        val turnOn = !isVoiceLive && !snap.isRunning
-        if (turnOn) {
-            // Play chain-breaking SFX strictly once on Idle -> Awakening unleash.
-            if (!chainBreakSfxPlayedForCycle) {
-                chainBreakSfxPlayedForCycle = true
-                onPlayChainBreakSfx()
-            }
-            // Start continuous voice IMMEDIATELY without blocking on animation!
-            onContinuousVoiceModeToggled(true)
-            isAwakening = true
-            uiScope.launch {
-                awakeningAnim.snapTo(0f)
-                awakeningAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-                )
-                isAwakening = false
-            }
-        } else {
+        if (isAwakening || isVoiceLive || snap.isRunning) {
+            stopEverything("Hero tap while active/awakening")
+            return
+        }
+        // MainActivity enforces strict once-per-app-launch gating for chain-break SFX.
+        onPlayChainBreakSfx()
+        // Start continuous voice IMMEDIATELY without blocking on animation!
+        onContinuousVoiceModeToggled(true)
+        isAwakening = true
+        awakeningJob?.cancel()
+        awakeningJob = uiScope.launch {
+            awakeningAnim.snapTo(0f)
+            awakeningAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            )
             isAwakening = false
-            if (snap.isRunning) {
-                onStopOrchestratorTask()
-            } else {
-                onContinuousVoiceModeToggled(false)
-            }
+            awakeningJob = null
         }
     }
 
@@ -824,7 +832,7 @@ fun DashboardScreen(
                                     .size(46.dp)
                                     .clip(CircleShape)
                                     .background(Brush.linearGradient(listOf(AstralCyan, MoltenAmber)))
-                                    .clickable { triggerUnleash() },
+                                    .clickable { stopEverything("Awakening stop square") },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
@@ -841,14 +849,7 @@ fun DashboardScreen(
                                 modifier = Modifier
                                     .height(48.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        isAwakening = false
-                                        if (snap.isRunning) {
-                                            onStopOrchestratorTask()
-                                        } else {
-                                            onContinuousVoiceModeToggled(false)
-                                        }
-                                    },
+                                    .clickable { stopEverything("Active Stop pill") },
                                 shape = RoundedCornerShape(999.dp),
                                 color = CrimsonStop.copy(alpha = 0.16f),
                                 border = BorderStroke(1.3.dp, CrimsonStop),

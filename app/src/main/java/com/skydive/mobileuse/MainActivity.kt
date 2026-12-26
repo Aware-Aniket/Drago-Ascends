@@ -408,10 +408,16 @@ class MainActivity : ComponentActivity() {
 
     private fun playChainBreakSfx() {
         if (!viewModel.uiState.value.soundEffectsEnabled) return
+        if (hasPlayedChainBreakThisLaunch) {
+            Log.d(TAG, "Chain-break SFX skipped (already played this app launch)")
+            return
+        }
         val pool = soundPool ?: return
         if (!chainBreakLoaded || chainBreakSoundId == 0) return
         try {
+            hasPlayedChainBreakThisLaunch = true
             pool.play(chainBreakSoundId, 0.85f, 0.85f, 1, 0, 1.0f)
+            Log.d(TAG, "Chain-break SFX played (once per app launch)")
         } catch (e: Exception) {
             Log.w(TAG, "SoundPool play skipped: ${e.message}")
         }
@@ -419,5 +425,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "MobileUse"
+
+        @Volatile
+        private var hasPlayedChainBreakThisLaunch: Boolean = false
     }
 }

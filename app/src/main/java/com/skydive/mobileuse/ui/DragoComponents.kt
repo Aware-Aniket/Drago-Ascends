@@ -45,9 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,7 +53,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -78,7 +75,6 @@ import com.skydive.mobileuse.ui.theme.MoltenAmber
 import com.skydive.mobileuse.ui.theme.ObsidianVoid
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 
 enum class DragoHeroMode {
@@ -608,212 +604,162 @@ fun DragoRuneHero(
                 .radialFeatherMask(innerStop = 0.76f, outerStop = 0.99f),
         )
 
-        // Layer 3: Dynamic metallic chains, shattering shards, spark burst & breath arc OVER dragon.
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val c = Offset(size.width / 2f, size.height / 2f)
-            val baseR = size.minDimension * 0.34f
-            val cornerMargin = 8.dp.toPx()
-
-            when (mode) {
-                DragoHeroMode.IDLE -> {
-                    val tension = if (isPressed) 0.57f else 0.62f
-                    val shimmer = if (isPressed) 1f else (0.55f + 0.45f * sin(shimmerPhase * 2f * PI).toFloat())
-                    drawSteelChain(
-                        from = Offset(cornerMargin, cornerMargin),
-                        to = Offset(c.x - baseR * tension, c.y - baseR * tension),
-                        ember = false,
-                        shimmer = shimmer,
-                    )
-                    drawSteelChain(
-                        from = Offset(size.width - cornerMargin, cornerMargin),
-                        to = Offset(c.x + baseR * tension, c.y - baseR * tension),
-                        ember = false,
-                        shimmer = shimmer,
-                    )
-                    drawSteelChain(
-                        from = Offset(cornerMargin, size.height - cornerMargin),
-                        to = Offset(c.x - baseR * tension, c.y + baseR * tension),
-                        ember = false,
-                        shimmer = shimmer,
-                    )
-                    drawSteelChain(
-                        from = Offset(size.width - cornerMargin, size.height - cornerMargin),
-                        to = Offset(c.x + baseR * tension, c.y + baseR * tension),
-                        ember = false,
-                        shimmer = shimmer,
+        // Layer 3: Photorealistic steel / ember chain WebP sprites over the dragon stage.
+        // Sprite orientations: left->right horizontal; corner angles point inward toward center.
+        val cornerSpecs = remember {
+            listOf(
+                Triple(-1f, -1f, 44f),   // Top-left pointing down-right
+                Triple(1f, -1f, 136f),   // Top-right pointing down-left
+                Triple(-1f, 1f, -44f),   // Bottom-left pointing up-right
+                Triple(1f, 1f, -136f),   // Bottom-right pointing up-left
+            )
+        }
+        when (mode) {
+            DragoHeroMode.IDLE -> {
+                val tensionPull = if (isPressed) 6f else 0f
+                val pulseAlpha = 0.88f + 0.12f * sin(shimmerPhase * 2f * PI).toFloat()
+                cornerSpecs.forEach { (sx, sy, rot) ->
+                    Image(
+                        painter = painterResource(R.drawable.drago_chain_segment),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier
+                            .width(126.dp)
+                            .graphicsLayer {
+                                val distPx = 114.dp.toPx() - tensionPull.dp.toPx()
+                                translationX = sx * distPx * 0.78f
+                                translationY = sy * distPx * 0.78f
+                                rotationZ = rot
+                                scaleX = if (isPressed) 1.04f else 1f
+                                scaleY = if (isPressed) 1.04f else 1f
+                                alpha = pulseAlpha
+                            },
                     )
                 }
+            }
 
-                DragoHeroMode.AWAKENING -> {
-                    val p = awakeningProgress.coerceIn(0f, 1f)
-                    val easeOut = 1f - (1f - p) * (1f - p)
-                    val gravity = 28.dp.toPx() * p * p
-                    val retract = 0.34f * easeOut
-                    val chainAlpha = (1f - p * 0.72f).coerceIn(0.2f, 1f)
-
-                    // 4 snapped chains retracting toward the corners with slight gravity drop.
-                    drawSteelChain(
-                        from = Offset(cornerMargin, cornerMargin),
-                        to = Offset(c.x - baseR * (0.72f + retract), c.y - baseR * (0.72f + retract) + gravity),
-                        ember = true,
-                        shimmer = 1f,
-                        alpha = chainAlpha,
+            DragoHeroMode.AWAKENING -> {
+                val p = awakeningProgress.coerceIn(0f, 1f)
+                val easeOut = 1f - (1f - p) * (1f - p)
+                cornerSpecs.forEachIndexed { idx, (sx, sy, rot) ->
+                    val spinSign = if (idx % 2 == 0) 1f else -1f
+                    // Broken glowing ember chain halves retracting toward corners with gravity drop.
+                    Image(
+                        painter = painterResource(R.drawable.drago_chain_broken_ember),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .width(102.dp)
+                            .graphicsLayer {
+                                val baseDist = 104.dp.toPx()
+                                val flyOut = 48.dp.toPx() * easeOut
+                                val gravity = 22.dp.toPx() * p * p
+                                translationX = sx * (baseDist + flyOut) * 0.82f
+                                translationY = sy * (baseDist + flyOut) * 0.82f + gravity
+                                rotationZ = rot + spinSign * p * 18f
+                                alpha = (1f - p * 0.45f).coerceIn(0.45f, 1f)
+                            },
                     )
-                    drawSteelChain(
-                        from = Offset(size.width - cornerMargin, cornerMargin),
-                        to = Offset(c.x + baseR * (0.72f + retract), c.y - baseR * (0.72f + retract) + gravity),
-                        ember = true,
-                        shimmer = 1f,
-                        alpha = chainAlpha,
-                    )
-                    drawSteelChain(
-                        from = Offset(cornerMargin, size.height - cornerMargin),
-                        to = Offset(c.x - baseR * (0.72f + retract), c.y + baseR * (0.72f + retract) + gravity * 0.6f),
-                        ember = true,
-                        shimmer = 1f,
-                        alpha = chainAlpha,
-                    )
-                    drawSteelChain(
-                        from = Offset(size.width - cornerMargin, size.height - cornerMargin),
-                        to = Offset(c.x + baseR * (0.72f + retract), c.y + baseR * (0.72f + retract) + gravity * 0.6f),
-                        ember = true,
-                        shimmer = 1f,
-                        alpha = chainAlpha,
-                    )
-
-                    // Flying spinning broken center link shards.
-                    val shardDirs = listOf(
-                        Offset(-1f, -0.8f),
-                        Offset(1f, -0.9f),
-                        Offset(-0.9f, 0.75f),
-                        Offset(1f, 0.8f),
-                    )
-                    shardDirs.forEachIndexed { idx, dir ->
-                        val shardCenter = Offset(
-                            c.x + dir.x * baseR * (0.55f + 0.52f * easeOut),
-                            c.y + dir.y * baseR * (0.55f + 0.42f * easeOut) + gravity * 1.15f,
-                        )
-                        rotate(degrees = (if (idx % 2 == 0) 1f else -1f) * p * 320f, pivot = shardCenter) {
-                            drawRoundRect(
-                                color = MoltenAmber.copy(alpha = (1f - p).coerceIn(0f, 1f)),
-                                topLeft = Offset(shardCenter.x - 7.dp.toPx(), shardCenter.y - 3.dp.toPx()),
-                                size = Size(14.dp.toPx(), 6.dp.toPx()),
-                                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                                style = Stroke(width = 2.dp.toPx()),
-                            )
-                        }
-                    }
-
-                    // 32 ember & cyan spark particles bursting outward.
-                    sparks.forEachIndexed { idx, (rad, speed, sizeDp) ->
-                        val dist = baseR * (0.35f + speed * 1.15f * easeOut)
-                        val pt = Offset(
-                            c.x + (dist * cos(rad)).toFloat(),
-                            c.y + (dist * sin(rad)).toFloat() + gravity * 0.45f,
-                        )
-                        val sparkAlpha = (1f - p * 0.88f).coerceIn(0f, 1f)
-                        drawCircle(
-                            color = if (idx % 2 == 0) MoltenAmber else AstralCyan,
-                            radius = (sizeDp.dp * (1f - 0.35f * p)).toPx(),
-                            center = pt,
-                            alpha = sparkAlpha,
-                        )
-                    }
-
-                    // Cyan -> Amber energy breath arc sweeping right toward floating pill dock.
-                    val arcEnd = Offset(size.width * (0.58f + 0.42f * easeOut), c.y + size.height * 0.04f)
-                    val arcPath = Path().apply {
-                        moveTo(c.x + 12.dp.toPx(), c.y - 20.dp.toPx())
-                        quadraticTo(
-                            c.x + 76.dp.toPx(),
-                            c.y - 82.dp.toPx() * (1f - 0.35f * easeOut),
-                            arcEnd.x,
-                            arcEnd.y,
-                        )
-                    }
-                    drawPath(
-                        path = arcPath,
-                        brush = Brush.linearGradient(
-                            colors = listOf(AstralCyan, MoltenAmber),
-                            start = c,
-                            end = arcEnd,
-                        ),
-                        style = Stroke(width = (8.dp * (1f - 0.35f * easeOut)).toPx(), cap = StrokeCap.Round),
-                        alpha = 0.35f * (1f - p * 0.3f),
-                    )
-                    drawPath(
-                        path = arcPath,
-                        brush = Brush.linearGradient(
-                            colors = listOf(AstralCyan, MoltenAmber),
-                            start = c,
-                            end = arcEnd,
-                        ),
-                        style = Stroke(width = (4.dp * (1f - 0.25f * easeOut)).toPx(), cap = StrokeCap.Round),
-                        alpha = 0.92f * (1f - p * 0.25f),
+                    // Detached spinning steel shard flung outward from break point.
+                    Image(
+                        painter = painterResource(R.drawable.drago_chain_segment),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier
+                            .width(56.dp)
+                            .graphicsLayer {
+                                val shardDist = (72.dp + 76.dp * easeOut).toPx()
+                                val gravity = 38.dp.toPx() * p * p
+                                translationX = sx * shardDist * 0.70f
+                                translationY = sy * shardDist * 0.65f + gravity
+                                rotationZ = rot + spinSign * p * 260f
+                                scaleX = 1f - 0.25f * p
+                                scaleY = 1f - 0.25f * p
+                                alpha = (1f - p * 1.1f).coerceIn(0f, 1f)
+                            },
                     )
                 }
+            }
 
-                DragoHeroMode.ACTIVE -> {
-                    // 4 broken ember-tipped chain stubs tucked cleanly into the 4 corners.
-                    val inset = 16.dp.toPx()
-                    val stub = 44.dp.toPx()
-                    val emberPulse = 0.72f + 0.28f * sin(shimmerPhase * 2f * PI).toFloat()
-                    drawSteelChain(Offset(inset, inset), Offset(inset + stub, inset + stub), ember = true, shimmer = emberPulse)
-                    drawSteelChain(Offset(size.width - inset, inset), Offset(size.width - inset - stub, inset + stub), ember = true, shimmer = emberPulse)
-                    drawSteelChain(Offset(inset, size.height - inset), Offset(inset + stub, size.height - inset - stub), ember = true, shimmer = emberPulse)
-                    drawSteelChain(Offset(size.width - inset, size.height - inset), Offset(size.width - inset - stub, size.height - inset - stub), ember = true, shimmer = emberPulse)
+            DragoHeroMode.ACTIVE -> {
+                val emberPulse = 0.80f + 0.20f * sin(shimmerPhase * 2f * PI).toFloat()
+                cornerSpecs.forEach { (sx, sy, rot) ->
+                    Image(
+                        painter = painterResource(R.drawable.drago_chain_broken_ember),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .width(86.dp)
+                            .graphicsLayer {
+                                val distPx = 128.dp.toPx()
+                                translationX = sx * distPx * 0.90f
+                                translationY = sy * distPx * 0.86f
+                                rotationZ = rot
+                                alpha = emberPulse
+                            },
+                    )
                 }
             }
         }
-    }
-}
 
-private fun DrawScope.drawSteelChain(
-    from: Offset,
-    to: Offset,
-    ember: Boolean,
-    shimmer: Float = 0.7f,
-    alpha: Float = 1f,
-) {
-    val dx = to.x - from.x
-    val dy = to.y - from.y
-    val links = 4
-    for (i in 0 until links) {
-        val t0 = i.toFloat() / links
-        val t1 = (i + 0.84f) / links
-        val p0 = Offset(from.x + dx * t0, from.y + dy * t0)
-        val p1 = Offset(from.x + dx * t1, from.y + dy * t1)
-        val angle = kotlin.math.atan2(dy, dx) * (180.0 / PI)
-        val mid = Offset((p0.x + p1.x) / 2f, (p0.y + p1.y) / 2f)
-        val linkLen = hypot(p1.x - p0.x, p1.y - p0.y).coerceAtLeast(10f)
-        val isTip = ember && i == links - 1
-        rotate(degrees = angle.toFloat(), pivot = mid) {
-            drawRoundRect(
-                color = Color(0xFF0C0F16).copy(alpha = alpha),
-                topLeft = Offset(mid.x - linkLen / 2f, mid.y - 4.8.dp.toPx()),
-                size = Size(linkLen, 9.6.dp.toPx()),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-            )
-            drawRoundRect(
-                color = (if (isTip) MoltenAmber else Color(0xFF475569).copy(alpha = 0.78f + 0.22f * shimmer)).copy(alpha = alpha),
-                topLeft = Offset(mid.x - linkLen / 2f, mid.y - 4.8.dp.toPx()),
-                size = Size(linkLen, 9.6.dp.toPx()),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                style = Stroke(width = 1.9.dp.toPx()),
-            )
+        // Layer 4: Spark burst & cyan->amber energy breath arc during Awakening (no hand-drawn chains!).
+        if (mode == DragoHeroMode.AWAKENING) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                val baseR = size.minDimension * 0.34f
+                val p = awakeningProgress.coerceIn(0f, 1f)
+                val easeOut = 1f - (1f - p) * (1f - p)
+                val gravity = 28.dp.toPx() * p * p
+
+                // 32 ember & cyan spark particles bursting outward from the break points.
+                sparks.forEachIndexed { idx, (rad, speed, sizeDp) ->
+                    val dist = baseR * (0.35f + speed * 1.15f * easeOut)
+                    val pt = Offset(
+                        c.x + (dist * cos(rad)).toFloat(),
+                        c.y + (dist * sin(rad)).toFloat() + gravity * 0.45f,
+                    )
+                    val sparkAlpha = (1f - p * 0.88f).coerceIn(0f, 1f)
+                    drawCircle(
+                        color = if (idx % 2 == 0) MoltenAmber else AstralCyan,
+                        radius = (sizeDp.dp * (1f - 0.35f * p)).toPx(),
+                        center = pt,
+                        alpha = sparkAlpha,
+                    )
+                }
+
+                // Cyan -> Amber energy breath arc sweeping right toward floating pill dock.
+                val arcEnd = Offset(size.width * (0.58f + 0.42f * easeOut), c.y + size.height * 0.04f)
+                val arcPath = Path().apply {
+                    moveTo(c.x + 12.dp.toPx(), c.y - 20.dp.toPx())
+                    quadraticTo(
+                        c.x + 76.dp.toPx(),
+                        c.y - 82.dp.toPx() * (1f - 0.35f * easeOut),
+                        arcEnd.x,
+                        arcEnd.y,
+                    )
+                }
+                drawPath(
+                    path = arcPath,
+                    brush = Brush.linearGradient(
+                        colors = listOf(AstralCyan, MoltenAmber),
+                        start = c,
+                        end = arcEnd,
+                    ),
+                    style = Stroke(width = (8.dp * (1f - 0.35f * easeOut)).toPx(), cap = StrokeCap.Round),
+                    alpha = 0.35f * (1f - p * 0.3f),
+                )
+                drawPath(
+                    path = arcPath,
+                    brush = Brush.linearGradient(
+                        colors = listOf(AstralCyan, MoltenAmber),
+                        start = c,
+                        end = arcEnd,
+                    ),
+                    style = Stroke(width = (4.dp * (1f - 0.25f * easeOut)).toPx(), cap = StrokeCap.Round),
+                    alpha = 0.92f * (1f - p * 0.25f),
+                )
+            }
         }
-    }
-    if (ember) {
-        drawCircle(
-            color = MoltenAmber.copy(alpha = 0.42f * shimmer * alpha),
-            radius = 12.dp.toPx(),
-            center = to,
-        )
-        drawCircle(
-            color = MoltenAmber.copy(alpha = alpha),
-            radius = 3.4.dp.toPx(),
-            center = to,
-        )
     }
 }
 

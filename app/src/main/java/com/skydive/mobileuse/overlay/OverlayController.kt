@@ -747,6 +747,7 @@ class OverlayController(
             scheduleAutoCollapse(delayMs = STOP_COLLAPSE_DELAY_MS)
         }
         Log.w("SafetyGate", "EMERGENCY STOP (#$nextCount) from $source: cleared annotations, set STOPPED, resetting touch")
+        Log.d(TAG, "ControlPill STOP dispatched -> source=$source")
         onStopCallback?.invoke(source)
 
         controllerScope.launch {
