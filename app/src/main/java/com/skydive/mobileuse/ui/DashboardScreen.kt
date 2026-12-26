@@ -2,6 +2,8 @@ package com.skydive.mobileuse.ui
 
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -10,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,12 +25,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -36,6 +43,8 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -55,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,16 +73,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.skydive.mobileuse.R
 import com.skydive.mobileuse.audio.ContinuousEngineMode
 import com.skydive.mobileuse.audio.ContinuousMidTaskMode
 import com.skydive.mobileuse.audio.VadSensitivity
@@ -89,7 +105,22 @@ import com.skydive.mobileuse.core.network.OllamaPingResult
 import com.skydive.mobileuse.orchestrator.OrchestratorState
 import com.skydive.mobileuse.overlay.OverlayVisualState
 import com.skydive.mobileuse.runtime.ActivityEntry
+import com.skydive.mobileuse.ui.theme.AmethystThink
+import com.skydive.mobileuse.ui.theme.AstralCyan
+import com.skydive.mobileuse.ui.theme.CrimsonSoft
+import com.skydive.mobileuse.ui.theme.CrimsonStop
+import com.skydive.mobileuse.ui.theme.DragoTextMuted
+import com.skydive.mobileuse.ui.theme.DragoTextPrimary
+import com.skydive.mobileuse.ui.theme.DragoTextSecondary
+import com.skydive.mobileuse.ui.theme.EmeraldAct
+import com.skydive.mobileuse.ui.theme.GlassElevated
+import com.skydive.mobileuse.ui.theme.GlassSurface
+import com.skydive.mobileuse.ui.theme.HairlineRim
 import com.skydive.mobileuse.ui.theme.LocalStatusPalette
+import com.skydive.mobileuse.ui.theme.MoltenAmber
+import com.skydive.mobileuse.ui.theme.MoltenAmberBright
+import com.skydive.mobileuse.ui.theme.ObsidianVoid
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -166,224 +197,646 @@ fun DashboardScreen(
     onStopOrchestratorTask: () -> Unit,
     onViewLatestTrace: () -> Unit,
     onClearTraces: () -> Unit,
+    onSubmitDirectCommand: (String) -> Unit = { _ -> },
+    onCompleteOnboarding: () -> Unit = {},
+    onReplayOnboarding: () -> Unit = {},
 ) {
-    var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var isAwakening by remember { mutableStateOf(false) }
+    val awakeningAnim = remember { Animatable(0f) }
+    val uiScope = rememberCoroutineScope()
+    var homePromptDraft by rememberSaveable { mutableStateOf("") }
+
     LaunchedEffect(uiState.expandDiagnosticsNonce) {
         if (uiState.expandDiagnosticsNonce > 0) {
-            diagnosticsExpanded = true
+            showSettings = true
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = "Drago Ascends",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-                                "API · ${uiState.cloudModelId}"
-                            } else {
-                                uiState.modelId
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
+    val snap = uiState.orchestrator.snapshot
+    val voice = uiState.voiceLoopback.voice
+    val isVoiceLive = voice.continuousMode || voice.phase == VoicePhase.LISTENING || voice.voskAudioStreamOpen
+    val isActiveSession = isVoiceLive || snap.isRunning || snap.state == OrchestratorState.PAUSED_USER_OVERRIDE
+
+    val (statusLabel, statusColor) = when {
+        isAwakening -> "Awakening" to AstralCyan
+        snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> "Paused" to MoltenAmber
+        snap.state == OrchestratorState.AWAITING_CONFIRMATION -> "Paused" to MoltenAmber
+        snap.state == OrchestratorState.EXECUTING -> "Acting" to EmeraldAct
+        snap.state == OrchestratorState.OBSERVING || snap.state == OrchestratorState.THINKING -> "Thinking" to AmethystThink
+        snap.state == OrchestratorState.ERROR -> "Stopped" to CrimsonStop
+        isVoiceLive -> "Listening" to AstralCyan
+        else -> "Ready" to EmeraldAct
+    }
+
+    fun triggerUnleash() {
+        val turnOn = !isVoiceLive && !snap.isRunning
+        if (turnOn) {
+            // Start continuous voice IMMEDIATELY without blocking on animation!
+            onContinuousVoiceModeToggled(true)
+            isAwakening = true
+            uiScope.launch {
+                awakeningAnim.snapTo(0f)
+                awakeningAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+                )
+                isAwakening = false
+            }
+        } else {
+            isAwakening = false
+            if (snap.isRunning) {
+                onStopOrchestratorTask()
+            } else {
+                onContinuousVoiceModeToggled(false)
+            }
+        }
+    }
+
+    if (!uiState.onboardingCompleted) {
+        OnboardingScreen(
+            uiState = uiState,
+            onRequestAudioPermission = onRequestAudioPermission,
+            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+            onContinue = onCompleteOnboarding,
+            onSkip = onCompleteOnboarding,
+        )
+        return
+    }
+
+    if (showSettings) {
+        DragoSettingsScreen(
+            uiState = uiState,
+            statusLabel = statusLabel,
+            statusColor = statusColor,
+            qsTileStatus = qsTileStatus,
+            onBack = { showSettings = false },
+            onProviderModeSelected = onProviderModeSelected,
+            onCloudBaseUrlChanged = onCloudBaseUrlChanged,
+            onCloudModelIdChanged = onCloudModelIdChanged,
+            onApplyCloudPreset = onApplyCloudPreset,
+            onSaveCloudApiKey = onSaveCloudApiKey,
+            onClearCloudApiKey = onClearCloudApiKey,
+            onTestCloudApi = onTestCloudApi,
+            onContinuousEngineModeSelected = onContinuousEngineModeSelected,
+            onOrchestratorSpeakToggled = onOrchestratorSpeakToggled,
+            onContinuousMidTaskModeSelected = onContinuousMidTaskModeSelected,
+            onPacingSelected = onPacingSelected,
+            onAddQuickSettingsTile = onAddQuickSettingsTile,
+            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+            onReplayOnboarding = {
+                showSettings = false
+                onReplayOnboarding()
+            },
+            developerDiagnosticsContent = {
+                PermissionsStatusCard(
+                    uiState = uiState,
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onRequestAudioPermission = onRequestAudioPermission,
+                    onRequestNotificationsPermission = onRequestNotificationsPermission,
+                    onOpenAppSettings = onOpenAppSettings,
+                    qsTileStatus = qsTileStatus,
+                    onAddQuickSettingsTile = onAddQuickSettingsTile,
+                )
+
+                BrainProviderCard(
+                    uiState = uiState,
+                    onModeSelected = onProviderModeSelected,
+                    onCloudBaseUrlChanged = onCloudBaseUrlChanged,
+                    onCloudModelIdChanged = onCloudModelIdChanged,
+                    onApplyPreset = onApplyCloudPreset,
+                    onSaveApiKey = onSaveCloudApiKey,
+                    onClearApiKey = onClearCloudApiKey,
+                    onTestApi = onTestCloudApi,
+                )
+
+                Phase7OrchestratorCard(
+                    state = uiState.orchestrator,
+                    voiceState = uiState.voiceLoopback.voice,
+                    continuousVoiceMode = uiState.voiceLoopback.voice.continuousMode,
+                    sttSuppressedForTts = uiState.voiceLoopback.voice.suppressedForTts,
+                    pacingMs = uiState.pacing.delayMs,
+                    onGoalChanged = onOrchestratorGoalChanged,
+                    onThinkToggled = onOrchestratorThinkToggled,
+                    onVisionToggled = onOrchestratorVisionToggled,
+                    onSpeakToggled = onOrchestratorSpeakToggled,
+                    onContinuousVoiceModeToggled = onContinuousVoiceModeToggled,
+                    onContinuousEngineModeSelected = onContinuousEngineModeSelected,
+                    onCloudSttModelIdChanged = onCloudSttModelIdChanged,
+                    onVadSensitivitySelected = onVadSensitivitySelected,
+                    onVoskSpeechGateToggled = onVoskSpeechGateToggled,
+                    onContinuousMidTaskModeSelected = onContinuousMidTaskModeSelected,
+                    onOpenDiagnosticsForApiKey = onOpenDiagnosticsForApiKey,
+                    onDownloadVoskModel = onDownloadVoskModel,
+                    onClearQueue = onClearOrchestratorQueue,
+                    onStartTask = onStartOrchestratorTask,
+                    onStopTask = onStopOrchestratorTask,
+                    onSpeakOrSteer = onOrchestratorSpeakOrSteer,
+                    onOpenTextCommandSheet = onOpenTextCommandSheet,
+                    onViewLatestTrace = onViewLatestTrace,
+                    onClearTraces = onClearTraces,
+                )
+
+                Phase6SafetyGateLabCard(
+                    state = uiState.safetyLab,
+                    onTestAllow = onTestSafetyAllow,
+                    onTestBlockPassword = onTestSafetyBlockPassword,
+                    onTestBlockUpi = onTestSafetyBlockUpi,
+                    onTestAmberModal = onTestSafetyAmberModal,
+                    onTestSanitizer = onTestPromptSanitizer,
+                )
+
+                Phase5VoiceLoopbackCard(
+                    state = uiState.voiceLoopback,
+                    onSpeakOrBargeIn = onSpeakOrBargeIn,
+                    onStopVoiceLoopback = onStopVoiceLoopback,
+                    onTestSpokenReply = onTestSpokenReply,
+                    onOpenTextCommandSheet = onOpenTextCommandSheet,
+                    onPreferOfflineSttToggled = onPreferOfflineSttToggled,
+                    onTtsMutedToggled = onTtsMutedToggled,
+                )
+
+                Phase4BenchmarkCard(
+                    state = uiState.benchmark,
+                    baseUrl = uiState.baseUrl,
+                    modelId = uiState.modelId,
+                    onThinkToggled = onBenchmarkThinkToggled,
+                    onVisionToggled = onBenchmarkVisionToggled,
+                    onSparseToggled = onBenchmarkSparseToggled,
+                    onGoalChanged = onBenchmarkGoalChanged,
+                    onRun = onRunBenchmark,
+                    onCancel = onCancelBenchmark,
+                )
+
+                Phase3VisionTestCard(
+                    state = uiState.visionCapture,
+                    flagSecureDemoEnabled = uiState.flagSecureDemoEnabled,
+                    onStartCapture = onStartScreenCapture,
+                    onStopCapture = onStopScreenCapture,
+                    onFlagSecureDemoToggled = onFlagSecureDemoToggled,
+                )
+
+                Phase2OverlayLabCard(
+                    state = uiState.overlayLab,
+                    onToggleOverlays = onToggleOverlays,
+                    onShowTestCircle = onShowTestCircle,
+                    onShowTestArrow = onShowTestArrow,
+                    onShowTestTapRipple = onShowTestTapRipple,
+                    onShowTestCaption = onShowTestCaption,
+                    onClearAnnotations = onClearOverlayAnnotations,
+                    onToggleMicMute = onToggleOverlayMicMute,
+                    onSetVisualState = onSetOverlayVisualState,
+                    onOpenTextCommandSheet = onOpenTextCommandSheet,
+                )
+
+                Phase1DiagnosticCard(
+                    state = uiState.diagnostic,
+                    onDumpPrunedTree = onDumpPrunedTree,
+                    onSelfTapTargetClicked = onSelfTapTargetClicked,
+                    onTestSelfTap = onTestSelfTap,
+                    onResetStuckTouch = onResetStuckTouch,
+                )
+
+                LaptopServerCard(
+                    uiState = uiState,
+                    onBaseUrlChanged = onBaseUrlChanged,
+                    onModelIdChanged = onModelIdChanged,
+                    onPingOllama = onPingOllama,
+                )
+
+                GesturePacingCard(
+                    selectedPacing = uiState.pacing,
+                    onPacingSelected = onPacingSelected,
+                )
+            },
+        )
+    } else {
+        // --- DRAGO HOME (States A: Idle, B: Awakening, C: Active Listening/Acting) ---
+        val heroMode = when {
+            isAwakening -> DragoHeroMode.AWAKENING
+            isActiveSession -> DragoHeroMode.ACTIVE
+            else -> DragoHeroMode.IDLE
+        }
+        val privacyText = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
+            "Cloud API mode · Auto-pauses on UPI"
+        } else {
+            "Private local mode · Auto-pauses on UPI"
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .background(ObsidianVoid)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            SkydiveHomeHeroCard(
-                uiState = uiState,
-                onToggleContinuousVoice = {
-                    val v = uiState.voiceLoopback.voice
-                    val turnOn = !(v.continuousMode || v.phase == VoicePhase.LISTENING || v.voskAudioStreamOpen)
-                    onContinuousVoiceModeToggled(turnOn)
-                },
-                onContinuousEngineModeSelected = onContinuousEngineModeSelected,
-                onOpenDiagnosticsForApiKey = onOpenDiagnosticsForApiKey,
-                onDownloadVoskModel = onDownloadVoskModel,
-                onPingOllama = onPingOllama,
-                onProviderModeSelected = onProviderModeSelected,
-                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                onClearQueue = onClearOrchestratorQueue,
-                onVoiceRepliesToggled = onOrchestratorSpeakToggled,
-                onSilentNarrationToggled = onSilentActionNarrationToggled,
-                onOpenTextCommandSheet = onOpenTextCommandSheet,
-                onStopTask = onStopOrchestratorTask,
+            DragoHeaderBar(
+                title = "Drago Ascends",
+                statusLabel = statusLabel,
+                statusColor = statusColor,
+                onSettingsClick = { showSettings = true },
             )
 
-            RecentActivityCard(entries = uiState.orchestrator.recentActivity)
+            // Center hero stage + state copy + timeline (State C)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                DragoRuneHero(
+                    mode = heroMode,
+                    accentColor = statusColor,
+                    awakeningProgress = awakeningAnim.value,
+                    onTap = { triggerUnleash() },
+                )
 
-            // Collapsible Developer Diagnostics (collapsed by default so Home stays consumer-clean).
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { diagnosticsExpanded = !diagnosticsExpanded }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                Spacer(modifier = Modifier.height(6.dp))
+
+                when (heroMode) {
+                    DragoHeroMode.IDLE -> {
                         Text(
-                            text = "Developer Diagnostics",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Tap to Unleash",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp),
+                            color = DragoTextPrimary,
+                            textAlign = TextAlign.Center,
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val idleSub = when {
+                            voice.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING &&
+                                voice.voskModelStatus == VoskModelStatus.DOWNLOADING ->
+                                "Downloading Vosk model (${voice.voskDownloadProgress}%)"
+                            voice.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API &&
+                                !voice.cloudSttHasApiKey ->
+                                "Add API key in Settings or switch to Local Vosk"
+                            else -> "Hands-free ready"
+                        }
                         Text(
-                            text = "Phase 0–7 labs, server settings, tree dump, overlay & safety tools",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = idleSub,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = DragoTextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DragoPrivacyPill(text = privacyText)
+                    }
+
+                    DragoHeroMode.AWAKENING -> {
+                        Text(
+                            text = "Unleashing...",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp),
+                            color = DragoTextPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val startMsg = when (voice.continuousEngineMode) {
+                            ContinuousEngineMode.VOSK_STREAMING -> "Starting offline Vosk stream"
+                            ContinuousEngineMode.CLOUD_STT_API -> "Starting API Voice stream"
+                            ContinuousEngineMode.ANDROID_STT -> "Starting hands-free Android STT"
+                        }
+                        Text(
+                            text = startMsg,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = DragoTextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        DragoPrivacyPill(
+                            text = privacyText,
+                            accentColor = EmeraldAct,
+                            borderColor = EmeraldAct.copy(alpha = 0.45f),
+                            containerColor = EmeraldAct.copy(alpha = 0.10f),
                         )
                     }
+
+                    DragoHeroMode.ACTIVE -> {
+                        val headline = when {
+                            snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> "You have control"
+                            snap.state == OrchestratorState.AWAITING_CONFIRMATION -> "Awaiting approval"
+                            !snap.activeGoal.isNullOrBlank() && snap.isRunning -> snap.activeGoal
+                            voice.partialTranscript.isNotBlank() -> voice.partialTranscript
+                            else -> "Listening for command"
+                        }
+                        Text(
+                            text = headline,
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 25.sp),
+                            color = DragoTextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (snap.state == OrchestratorState.PAUSED_USER_OVERRIDE) {
+                                "Stopped — you have control"
+                            } else {
+                                "Say \"stop\" anytime · Vol-Down ×2 kill switch"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DragoTextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        // Step Timeline Card (matches 105800224_1798251683798876.png).
+                        DragoGlassCard {
+                            val completed = uiState.orchestrator.recentActivity.take(2)
+                            if (completed.isEmpty() && !snap.isRunning) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .border(2.dp, AstralCyan, CircleShape),
+                                    )
+                                    Text(
+                                        text = "Speak a command or type below",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = DragoTextPrimary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "Live",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = AstralCyan,
+                                    )
+                                }
+                            } else {
+                                completed.forEachIndexed { idx, entry ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(if (entry.kind == "ERROR") CrimsonStop else EmeraldAct),
+                                        )
+                                        Text(
+                                            text = entry.title,
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
+                                            color = DragoTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = entry.timestampLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = DragoTextSecondary,
+                                        )
+                                    }
+                                    if (idx < completed.lastIndex || snap.isRunning) {
+                                        HorizontalDivider(thickness = 1.dp, color = HairlineRim)
+                                    }
+                                }
+                                if (snap.isRunning) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(13.dp)
+                                                .clip(CircleShape)
+                                                .border(2.2.dp, AstralCyan, CircleShape),
+                                        )
+                                        Text(
+                                            text = snap.lastActionSummary ?: "Observing screen…",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                                            color = DragoTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = "Step ${snap.stepIndex.coerceAtLeast(1)}/${snap.maxSteps}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = AstralCyan,
+                                        )
+                                    }
+                                    HorizontalDivider(thickness = 1.dp, color = HairlineRim)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        DragoDashedCircle(color = DragoTextMuted, size = 13.dp)
+                                        Text(
+                                            text = "Verifying next action…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = DragoTextMuted,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom chrome matching reference specs A, B, and C.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (heroMode == DragoHeroMode.ACTIVE) {
                     Text(
-                        text = if (diagnosticsExpanded) "Hide ▲" else "Show ▼",
+                        text = "${voice.continuousEngineMode.shortLabel} · ${if (voice.voskAudioStreamOpen || voice.continuousMode) "Live" else "Standby"} · Queue ${snap.commandQueueCount}",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = DragoTextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                } else {
+                    // Quick-prompt chips (Idle & Awakening states).
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        QuickPromptChip(
+                            label = "Turn on Wi-Fi",
+                            accent = AstralCyan,
+                            locked = false,
+                            onClick = { onSubmitDirectCommand("Turn on Wi-Fi") },
+                        )
+                        QuickPromptChip(
+                            label = "Open Settings",
+                            accent = DragoTextSecondary,
+                            locked = false,
+                            onClick = { onSubmitDirectCommand("Open Settings") },
+                        )
+                        QuickPromptChip(
+                            label = "Pay ₹500..",
+                            accent = MoltenAmber,
+                            locked = true,
+                            onClick = onTestSafetyAmberModal,
+                        )
+                    }
+                }
+
+                // Bottom input bar.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        color = GlassSurface,
+                        border = BorderStroke(1.dp, HairlineRim),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 18.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (homePromptDraft.isEmpty()) {
+                                Text(
+                                    text = if (heroMode == DragoHeroMode.ACTIVE) {
+                                        "Type or steer..."
+                                    } else {
+                                        "Ask Drago anything..."
+                                    },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = DragoTextMuted,
+                                )
+                            }
+                            BasicTextField(
+                                value = homePromptDraft,
+                                onValueChange = { homePromptDraft = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = DragoTextPrimary, fontSize = 15.sp),
+                                cursorBrush = SolidColor(if (heroMode == DragoHeroMode.ACTIVE) AstralCyan else MoltenAmber),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (homePromptDraft.isNotBlank()) {
+                                            val cmd = homePromptDraft.trim()
+                                            homePromptDraft = ""
+                                            onSubmitDirectCommand(cmd)
+                                        }
+                                    },
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+
+                    when (heroMode) {
+                        DragoHeroMode.IDLE -> {
+                            Surface(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        if (homePromptDraft.isNotBlank()) {
+                                            val cmd = homePromptDraft.trim()
+                                            homePromptDraft = ""
+                                            onSubmitDirectCommand(cmd)
+                                        } else {
+                                            onOpenTextCommandSheet()
+                                        }
+                                    },
+                                shape = CircleShape,
+                                color = MoltenAmber,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_drago_arrow_forward),
+                                        contentDescription = "Send command",
+                                        tint = ObsidianVoid,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        DragoHeroMode.AWAKENING -> {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(AstralCyan, MoltenAmber)))
+                                    .clickable { triggerUnleash() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(ObsidianVoid),
+                                )
+                            }
+                        }
+
+                        DragoHeroMode.ACTIVE -> {
+                            Surface(
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        isAwakening = false
+                                        if (snap.isRunning) {
+                                            onStopOrchestratorTask()
+                                        } else {
+                                            onContinuousVoiceModeToggled(false)
+                                        }
+                                    },
+                                shape = RoundedCornerShape(999.dp),
+                                color = CrimsonStop.copy(alpha = 0.16f),
+                                border = BorderStroke(1.3.dp, CrimsonStop),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(CrimsonSoft),
+                                    )
+                                    Text(
+                                        text = "Stop",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
+                                        color = CrimsonSoft,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
-
-            AnimatedVisibility(visible = diagnosticsExpanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    PermissionsStatusCard(
-                        uiState = uiState,
-                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                        onRequestAudioPermission = onRequestAudioPermission,
-                        onRequestNotificationsPermission = onRequestNotificationsPermission,
-                        onOpenAppSettings = onOpenAppSettings,
-                        qsTileStatus = qsTileStatus,
-                        onAddQuickSettingsTile = onAddQuickSettingsTile,
-                    )
-
-                    BrainProviderCard(
-                        uiState = uiState,
-                        onModeSelected = onProviderModeSelected,
-                        onCloudBaseUrlChanged = onCloudBaseUrlChanged,
-                        onCloudModelIdChanged = onCloudModelIdChanged,
-                        onApplyPreset = onApplyCloudPreset,
-                        onSaveApiKey = onSaveCloudApiKey,
-                        onClearApiKey = onClearCloudApiKey,
-                        onTestApi = onTestCloudApi,
-                    )
-
-                    Phase7OrchestratorCard(
-                        state = uiState.orchestrator,
-                        voiceState = uiState.voiceLoopback.voice,
-                        continuousVoiceMode = uiState.voiceLoopback.voice.continuousMode,
-                        sttSuppressedForTts = uiState.voiceLoopback.voice.suppressedForTts,
-                        pacingMs = uiState.pacing.delayMs,
-                        onGoalChanged = onOrchestratorGoalChanged,
-                        onThinkToggled = onOrchestratorThinkToggled,
-                        onVisionToggled = onOrchestratorVisionToggled,
-                        onSpeakToggled = onOrchestratorSpeakToggled,
-                        onContinuousVoiceModeToggled = onContinuousVoiceModeToggled,
-                        onContinuousEngineModeSelected = onContinuousEngineModeSelected,
-                        onCloudSttModelIdChanged = onCloudSttModelIdChanged,
-                        onVadSensitivitySelected = onVadSensitivitySelected,
-                        onVoskSpeechGateToggled = onVoskSpeechGateToggled,
-                        onContinuousMidTaskModeSelected = onContinuousMidTaskModeSelected,
-                        onOpenDiagnosticsForApiKey = onOpenDiagnosticsForApiKey,
-                        onDownloadVoskModel = onDownloadVoskModel,
-                        onClearQueue = onClearOrchestratorQueue,
-                        onStartTask = onStartOrchestratorTask,
-                        onStopTask = onStopOrchestratorTask,
-                        onSpeakOrSteer = onOrchestratorSpeakOrSteer,
-                        onOpenTextCommandSheet = onOpenTextCommandSheet,
-                        onViewLatestTrace = onViewLatestTrace,
-                        onClearTraces = onClearTraces,
-                    )
-
-                    Phase6SafetyGateLabCard(
-                        state = uiState.safetyLab,
-                        onTestAllow = onTestSafetyAllow,
-                        onTestBlockPassword = onTestSafetyBlockPassword,
-                        onTestBlockUpi = onTestSafetyBlockUpi,
-                        onTestAmberModal = onTestSafetyAmberModal,
-                        onTestSanitizer = onTestPromptSanitizer,
-                    )
-
-                    Phase5VoiceLoopbackCard(
-                        state = uiState.voiceLoopback,
-                        onSpeakOrBargeIn = onSpeakOrBargeIn,
-                        onStopVoiceLoopback = onStopVoiceLoopback,
-                        onTestSpokenReply = onTestSpokenReply,
-                        onOpenTextCommandSheet = onOpenTextCommandSheet,
-                        onPreferOfflineSttToggled = onPreferOfflineSttToggled,
-                        onTtsMutedToggled = onTtsMutedToggled,
-                    )
-
-                    Phase4BenchmarkCard(
-                        state = uiState.benchmark,
-                        baseUrl = uiState.baseUrl,
-                        modelId = uiState.modelId,
-                        onThinkToggled = onBenchmarkThinkToggled,
-                        onVisionToggled = onBenchmarkVisionToggled,
-                        onSparseToggled = onBenchmarkSparseToggled,
-                        onGoalChanged = onBenchmarkGoalChanged,
-                        onRun = onRunBenchmark,
-                        onCancel = onCancelBenchmark,
-                    )
-
-                    Phase3VisionTestCard(
-                        state = uiState.visionCapture,
-                        flagSecureDemoEnabled = uiState.flagSecureDemoEnabled,
-                        onStartCapture = onStartScreenCapture,
-                        onStopCapture = onStopScreenCapture,
-                        onFlagSecureDemoToggled = onFlagSecureDemoToggled,
-                    )
-
-                    Phase2OverlayLabCard(
-                        state = uiState.overlayLab,
-                        onToggleOverlays = onToggleOverlays,
-                        onShowTestCircle = onShowTestCircle,
-                        onShowTestArrow = onShowTestArrow,
-                        onShowTestTapRipple = onShowTestTapRipple,
-                        onShowTestCaption = onShowTestCaption,
-                        onClearAnnotations = onClearOverlayAnnotations,
-                        onToggleMicMute = onToggleOverlayMicMute,
-                        onSetVisualState = onSetOverlayVisualState,
-                        onOpenTextCommandSheet = onOpenTextCommandSheet,
-                    )
-
-                    Phase1DiagnosticCard(
-                        state = uiState.diagnostic,
-                        onDumpPrunedTree = onDumpPrunedTree,
-                        onSelfTapTargetClicked = onSelfTapTargetClicked,
-                        onTestSelfTap = onTestSelfTap,
-                        onResetStuckTouch = onResetStuckTouch,
-                    )
-
-                    LaptopServerCard(
-                        uiState = uiState,
-                        onBaseUrlChanged = onBaseUrlChanged,
-                        onModelIdChanged = onModelIdChanged,
-                        onPingOllama = onPingOllama,
-                    )
-
-                    GesturePacingCard(
-                        selectedPacing = uiState.pacing,
-                        onPacingSelected = onPacingSelected,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 
@@ -392,6 +845,7 @@ fun DashboardScreen(
         ModalBottomSheet(
             onDismissRequest = onDismissTextCommandSheet,
             sheetState = sheetState,
+            containerColor = GlassSurface,
         ) {
             Column(
                 modifier = Modifier
@@ -403,12 +857,12 @@ fun DashboardScreen(
             ) {
                 Text(
                     text = "Voice or Text Command",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
-                    text = "Runs through Laptop Ollama and speaks the reply (unless muted). ControlPillView stays FLAG_NOT_FOCUSABLE.",
+                    text = "Runs through Drago's active brain and keeps floating controls FLAG_NOT_FOCUSABLE.",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = DragoTextSecondary,
                 )
                 OutlinedTextField(
                     value = uiState.overlayLab.textCommandDraft,
@@ -428,22 +882,68 @@ fun DashboardScreen(
                             onDismissTextCommandSheet()
                             onOrchestratorSpeakOrSteer()
                         },
+                        border = BorderStroke(1.dp, AstralCyan.copy(alpha = 0.6f)),
                     ) {
-                        Text("Speak")
+                        Text("Speak", color = AstralCyan)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = onDismissTextCommandSheet) {
-                            Text("Cancel")
+                            Text("Cancel", color = DragoTextSecondary)
                         }
                         Button(
                             onClick = onSubmitTextCommand,
                             enabled = uiState.overlayLab.textCommandDraft.isNotBlank(),
                         ) {
-                            Text("Send to Ollama")
+                            Text("Send")
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickPromptChip(
+    label: String,
+    accent: Color,
+    locked: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(999.dp),
+        color = if (locked) MoltenAmber.copy(alpha = 0.12f) else GlassSurface,
+        border = BorderStroke(1.dp, if (locked) MoltenAmber.copy(alpha = 0.72f) else HairlineRim),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (locked) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_drago_lock),
+                    contentDescription = "Requires confirmation",
+                    tint = MoltenAmber,
+                    modifier = Modifier.size(13.dp),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                color = if (locked) MoltenAmberBright else DragoTextPrimary,
+                maxLines = 1,
+            )
         }
     }
 }

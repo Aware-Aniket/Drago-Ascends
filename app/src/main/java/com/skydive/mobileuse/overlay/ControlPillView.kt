@@ -3,8 +3,11 @@ package com.skydive.mobileuse.overlay
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -17,20 +20,18 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.ImageButton
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.skydive.mobileuse.R
 
 /**
- * Window 2: Collapsible, edge-docked floating control hosted under TYPE_ACCESSIBILITY_OVERLAY
+ * Window 2: Collapsible, edge-docked Draconic floating control hosted under TYPE_ACCESSIBILITY_OVERLAY
  * with FLAG_NOT_FOCUSABLE so the soft keyboard and Back navigation remain unaffected.
  *
- * - COLLAPSED: Ultra-slim translucent side handle flush against LEFT or RIGHT screen edge,
- *   showing a colored status strip so Vision models and synthesized taps have near-zero occlusion.
- *   Tap to expand · swipe inward to expand · drag vertically to reposition · drag across center to
- *   switch edges · long-press for instant emergency STOP.
- * - EXPANDED: Full control bar with status dot/label, Mic, Text Command, STOP, and collapse chevron.
+ * - COLLAPSED: Slim flush vertical handle with 4 segmented neon status bars (Cyan/Amethyst/Emerald/Amber).
+ *   Tap/swipe to expand · drag vertically · switch edge · long-press for instant emergency STOP.
+ * - EXPANDED: Glass Surface (#10131B) bar with colored top accent rail, state dot/label, Mic,
+ *   Text Command, STOP, and collapse chevron matching all 6 Drago Pill states.
  */
 class ControlPillView(
     context: Context,
@@ -72,7 +73,9 @@ class ControlPillView(
     }
 
     private val edgeHandleView: FrameLayout
-    private val handleStatusBar: View
+    private val handleStatusBars: SegmentedEdgeBarsView
+    private val expandedContainer: FrameLayout
+    private val accentRail: View
     private val expandedBarView: LinearLayout
     private val statusDot: View
     private val stateLabel: TextView
@@ -82,48 +85,60 @@ class ControlPillView(
     private val collapseButton: TextView
     private var pulseAnimator: ValueAnimator? = null
 
+    var onOverlayTouchDown: ((eventTimeMs: Long) -> Unit)? = null
+
     init {
         clipChildren = false
         clipToPadding = false
-        elevation = 10f * density
+        elevation = 12f * density
 
-        // --- Collapsed slim edge handle ---
-        handleStatusBar = View(context).apply {
-            layoutParams = LayoutParams(dp(4), dp(28), Gravity.CENTER)
+        // --- Collapsed slim edge handle with 4 segmented neon status bars ---
+        handleStatusBars = SegmentedEdgeBarsView(context).apply {
+            layoutParams = LayoutParams(dp(5), dp(54), Gravity.CENTER)
         }
         edgeHandleView = FrameLayout(context).apply {
             layoutParams = LayoutParams(dp(HANDLE_WIDTH_DP), dp(HANDLE_HEIGHT_DP))
             isClickable = true
             isFocusable = false
-            addView(handleStatusBar)
+            addView(handleStatusBars)
             setOnTouchListener { _, ev -> handleCollapsedTouch(ev) }
         }
         addView(edgeHandleView)
 
-        // --- Expanded control pill ---
+        // --- Expanded Draconic glass pill with top accent rail ---
+        expandedContainer = FrameLayout(context).apply {
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+        }
+
+        accentRail = View(context).apply {
+            layoutParams = LayoutParams(dp(74), dp(2), Gravity.TOP or Gravity.START).apply {
+                leftMargin = dp(18)
+            }
+        }
+
         expandedBarView = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(4), dp(6), dp(4))
+            setPadding(dp(10), dp(6), dp(6), dp(6))
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         }
 
         statusDot = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply {
-                marginEnd = dp(5)
+            layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply {
+                marginEnd = dp(6)
             }
         }
 
         stateLabel = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            letterSpacing = 0.04f
+            setTextColor(Color.parseColor("#F8FAFC"))
+            letterSpacing = 0.08f
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                marginEnd = dp(6)
+                marginEnd = dp(8)
             }
         }
 
@@ -154,22 +169,18 @@ class ControlPillView(
         stopButton = TextView(context).apply {
             text = "STOP"
             contentDescription = "Stop agent and clear overlays"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            letterSpacing = 0.06f
+            setTextColor(Color.parseColor("#FCA5A5"))
             gravity = Gravity.CENTER
-            minHeight = dp(34)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 999f
-                setColor(Color.parseColor("#D93025"))
-            }
+            minHeight = dp(30)
+            setPadding(dp(11), dp(4), dp(11), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                marginStart = dp(4)
+                marginStart = dp(5)
             }
             setOnClickListener {
                 onUserInteraction()
@@ -182,11 +193,11 @@ class ControlPillView(
             contentDescription = "Tuck floating controls to screen edge"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.argb(215, 226, 232, 240))
+            setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            minWidth = dp(26)
-            minHeight = dp(34)
-            setPadding(dp(6), dp(0), dp(6), dp(2))
+            minWidth = dp(24)
+            minHeight = dp(32)
+            setPadding(dp(5), dp(0), dp(5), dp(2))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -194,7 +205,9 @@ class ControlPillView(
             setOnClickListener { onCollapseClick() }
         }
 
-        addView(expandedBarView)
+        expandedContainer.addView(expandedBarView)
+        expandedContainer.addView(accentRail)
+        addView(expandedContainer)
         applyDockChrome()
         renderState(OverlayVisualState.IDLE, micMuted = false)
     }
@@ -221,40 +234,71 @@ class ControlPillView(
     fun renderState(state: OverlayVisualState, micMuted: Boolean) {
         currentState = state
         currentMicMuted = micMuted
+        val accent = state.colorArgb
+        val isIdle = state == OverlayVisualState.IDLE
+        val isListeningHot = !micMuted && state == OverlayVisualState.LISTENING
+        val isPaused = state == OverlayVisualState.PAUSED || micMuted
+        val isStopped = state == OverlayVisualState.STOPPED
 
-        // Collapsed handle styling.
-        handleStatusBar.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 999f
-            setColor(state.colorArgb)
-        }
+        // Collapsed segmented handle.
+        handleStatusBars.render(state, micMuted)
         edgeHandleView.background = buildEdgeBackground(
-            fillColor = Color.argb(182, 18, 24, 34),
+            fillColor = Color.argb(226, 16, 19, 27), // GlassSurface #10131B
             strokeColor = if (micMuted) {
-                Color.argb(175, 251, 191, 36)
+                Color.argb(190, 245, 158, 11)
             } else {
-                Color.argb(95, 255, 255, 255)
+                withAlpha(if (isIdle) Color.parseColor("#252B3B") else accent, if (isIdle) 220 else 150)
             },
             inwardRadiusPx = 12f * density,
             edgeRadiusPx = 0f,
         )
         edgeHandleView.contentDescription =
-            "Expand Skydive controls (${state.shortLabel}${if (micMuted) ", mic muted" else ""}). Long-press to stop."
+            "Expand Drago controls (${state.shortLabel}${if (micMuted) ", mic muted" else ""}). Long-press to stop."
 
-        // Expanded pill styling.
+        // Expanded glass pill chrome with subtle active rim + top accent rail.
+        expandedContainer.background = buildEdgeBackground(
+            fillColor = Color.argb(244, 16, 19, 27),
+            strokeColor = if (isIdle) {
+                Color.parseColor("#252B3B")
+            } else {
+                withAlpha(accent, 145)
+            },
+            inwardRadiusPx = 16f * density,
+            edgeRadiusPx = 4f * density,
+        )
+        accentRail.visibility = if (isIdle) INVISIBLE else VISIBLE
+        accentRail.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 999f
+            setColor(accent)
+        }
+        (accentRail.layoutParams as LayoutParams).apply {
+            gravity = Gravity.TOP or if (currentDockEdge == DockEdge.RIGHT) Gravity.START else Gravity.END
+            leftMargin = if (currentDockEdge == DockEdge.RIGHT) dp(18) else 0
+            rightMargin = if (currentDockEdge == DockEdge.LEFT) dp(18) else 0
+        }
+
+        // Status dot & label.
         statusDot.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(state.colorArgb)
+            shape = if (isIdle) GradientDrawable.RECTANGLE else GradientDrawable.OVAL
+            cornerRadius = if (isIdle) 2f * density else 999f
+            setColor(accent)
         }
         stateLabel.text = state.shortLabel
+        stateLabel.setTextColor(
+            when {
+                isIdle -> Color.parseColor("#94A3B8")
+                else -> Color.parseColor("#F8FAFC")
+            },
+        )
 
-        val isListeningHot = !micMuted && state == OverlayVisualState.LISTENING
-        micButton.setImageResource(if (micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic_on)
+        // Mic button styling.
+        micButton.setImageResource(if (isPaused && micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic_on)
         micButton.imageTintList = ColorStateList.valueOf(
             when {
-                micMuted -> Color.parseColor("#FBBF24")
-                isListeningHot -> Color.parseColor("#38BDF8")
-                else -> Color.WHITE
+                micMuted || state == OverlayVisualState.PAUSED -> Color.parseColor("#F59E0B")
+                isListeningHot -> Color.parseColor("#22D3EE")
+                else -> Color.parseColor("#CBD5E1")
             },
         )
         micButton.contentDescription = if (micMuted) {
@@ -266,23 +310,57 @@ class ControlPillView(
             shape = GradientDrawable.OVAL
             setColor(
                 when {
-                    micMuted -> Color.argb(65, 251, 191, 36)
-                    isListeningHot -> Color.argb(95, 56, 189, 248)
-                    else -> Color.argb(30, 255, 255, 255)
+                    micMuted || state == OverlayVisualState.PAUSED -> Color.argb(46, 245, 158, 11)
+                    isListeningHot -> Color.argb(56, 34, 211, 238)
+                    else -> Color.argb(24, 255, 255, 255)
+                },
+            )
+            setStroke(
+                dp(1),
+                when {
+                    micMuted || state == OverlayVisualState.PAUSED -> Color.parseColor("#F59E0B")
+                    isListeningHot -> Color.parseColor("#22D3EE")
+                    else -> Color.parseColor("#252B3B")
                 },
             )
         }
+
+        textCommandButton.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.argb(20, 255, 255, 255))
+            setStroke(dp(1), Color.parseColor("#252B3B"))
+        }
+        textCommandButton.imageTintList = ColorStateList.valueOf(Color.parseColor("#CBD5E1"))
+
         val isActive = state == OverlayVisualState.LISTENING ||
             state == OverlayVisualState.THINKING ||
             state == OverlayVisualState.ACTING ||
             state == OverlayVisualState.PAUSED
+        stopButton.text = if (isStopped) "■" else "STOP"
+        stopButton.setTextColor(
+            when {
+                isStopped -> Color.parseColor("#94A3B8")
+                isActive -> Color.parseColor("#FCA5A5")
+                else -> Color.parseColor("#F87171")
+            },
+        )
         stopButton.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 999f
-            setColor(if (isActive) Color.parseColor("#D93025") else Color.argb(170, 127, 41, 37))
+            cornerRadius = if (isStopped) 8f * density else 999f
+            setColor(
+                when {
+                    isStopped -> Color.parseColor("#181E2B")
+                    isActive -> Color.argb(85, 239, 68, 68)
+                    else -> Color.argb(48, 239, 68, 68)
+                },
+            )
+            setStroke(
+                dp(1),
+                if (isStopped) Color.parseColor("#252B3B") else Color.parseColor("#EF4444"),
+            )
         }
-        stopButton.text = if (isActive) "STOP" else "■"
-        stopButton.setPadding(if (isActive) dp(11) else dp(9), dp(6), if (isActive) dp(11) else dp(9), dp(6))
+        stopButton.setPadding(if (isStopped) dp(12) else dp(11), dp(4), if (isStopped) dp(12) else dp(11), dp(4))
+
         updateStatusPulse(
             shouldPulse = state == OverlayVisualState.LISTENING ||
                 state == OverlayVisualState.THINKING ||
@@ -300,21 +378,14 @@ class ControlPillView(
         pulseAnimator?.cancel()
         pulseAnimator = null
         statusDot.alpha = 1f
-        handleStatusBar.alpha = 1f
+        handleStatusBars.alpha = 1f
         super.onDetachedFromWindow()
     }
 
     private fun applyDockChrome() {
         val isCollapsed = currentDockMode == PillDockMode.COLLAPSED
         edgeHandleView.visibility = if (isCollapsed) VISIBLE else GONE
-        expandedBarView.visibility = if (isCollapsed) GONE else VISIBLE
-
-        expandedBarView.background = buildEdgeBackground(
-            fillColor = Color.argb(240, 15, 20, 28),
-            strokeColor = Color.argb(88, 255, 255, 255),
-            inwardRadiusPx = 24f * density,
-            edgeRadiusPx = 4f * density,
-        )
+        expandedContainer.visibility = if (isCollapsed) GONE else VISIBLE
 
         expandedBarView.removeAllViews()
         if (currentDockEdge == DockEdge.RIGHT) {
@@ -323,7 +394,7 @@ class ControlPillView(
                 marginStart = dp(3)
                 marginEnd = 0
             }
-            expandedBarView.setPadding(dp(10), dp(4), dp(4), dp(4))
+            expandedBarView.setPadding(dp(12), dp(6), dp(5), dp(6))
             expandedBarView.addView(statusDot)
             expandedBarView.addView(stateLabel)
             expandedBarView.addView(micButton)
@@ -336,7 +407,7 @@ class ControlPillView(
                 marginStart = 0
                 marginEnd = dp(3)
             }
-            expandedBarView.setPadding(dp(4), dp(4), dp(10), dp(4))
+            expandedBarView.setPadding(dp(5), dp(6), dp(12), dp(6))
             expandedBarView.addView(collapseButton)
             expandedBarView.addView(statusDot)
             expandedBarView.addView(stateLabel)
@@ -373,7 +444,6 @@ class ControlPillView(
 
     private fun updateSystemGestureExclusion() {
         if (width <= 0 || height <= 0) return
-        // Android caps system gesture exclusion at 200 dp per edge; our handle/bar is <= 62 dp tall.
         systemGestureExclusionRects = listOf(Rect(0, 0, width, height))
     }
 
@@ -382,18 +452,18 @@ class ControlPillView(
             pulseAnimator?.cancel()
             pulseAnimator = null
             statusDot.alpha = 1f
-            handleStatusBar.alpha = 1f
+            handleStatusBars.alpha = 1f
             return
         }
         if (pulseAnimator?.isRunning == true) return
-        pulseAnimator = ValueAnimator.ofFloat(0.45f, 1f).apply {
-            duration = 700L
+        pulseAnimator = ValueAnimator.ofFloat(0.55f, 1f).apply {
+            duration = 720L
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
             addUpdateListener { anim ->
                 val alpha = anim.animatedValue as Float
                 statusDot.alpha = alpha
-                handleStatusBar.alpha = alpha
+                handleStatusBars.alpha = alpha
             }
             start()
         }
@@ -412,12 +482,11 @@ class ControlPillView(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (longPressTriggered) return true
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
                 if (!isDragging && OverlayGeometry.shouldStartDrag(dx, dy, touchSlop)) {
-                    cancelHandleLongPress()
                     isDragging = true
+                    cancelHandleLongPress()
                     onDragStart(ev.rawX, ev.rawY)
                 }
                 if (isDragging) {
@@ -427,18 +496,18 @@ class ControlPillView(
             }
             MotionEvent.ACTION_UP -> {
                 cancelHandleLongPress()
+                if (longPressTriggered) {
+                    longPressTriggered = false
+                    return true
+                }
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
-                when {
-                    longPressTriggered -> Unit
-                    isDragging -> onDragEnd(dx, dy, ev.rawX, ev.rawY, false)
-                    else -> {
-                        edgeHandleView.performClick()
-                        onExpandClick()
-                    }
+                if (isDragging) {
+                    isDragging = false
+                    onDragEnd(dx, dy, ev.rawX, ev.rawY, false)
+                } else {
+                    onExpandClick()
                 }
-                isDragging = false
-                longPressTriggered = false
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -450,8 +519,6 @@ class ControlPillView(
         }
         return false
     }
-
-    var onOverlayTouchDown: ((eventTimeMs: Long) -> Unit)? = null
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -483,7 +550,7 @@ class ControlPillView(
                 isDragging = false
             }
         }
-        return false
+        return super.onInterceptTouchEvent(ev)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -510,24 +577,20 @@ class ControlPillView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                val dx = event.rawX - downRawX
-                val dy = event.rawY - downRawY
                 if (isDragging) {
-                    onDragEnd(dx, dy, event.rawX, event.rawY, activeTouchFromExpanded)
+                    isDragging = false
+                    onDragEnd(event.rawX - downRawX, event.rawY - downRawY, event.rawX, event.rawY, activeTouchFromExpanded)
                 }
-                isDragging = false
+                activeTouchFromExpanded = false
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 isDragging = false
+                activeTouchFromExpanded = false
                 return true
             }
         }
         return super.onTouchEvent(event)
-    }
-
-    private fun cancelHandleLongPress() {
-        mainHandler.removeCallbacks(handleLongPressRunnable)
     }
 
     private fun createIconButton(
@@ -537,24 +600,87 @@ class ControlPillView(
     ): ImageButton = ImageButton(context).apply {
         setImageResource(iconRes)
         contentDescription = description
-        scaleType = ImageView.ScaleType.CENTER_INSIDE
-        val size = dp(34)
-        layoutParams = LinearLayout.LayoutParams(size, size).apply {
-            marginStart = dp(2)
-            marginEnd = dp(2)
-        }
+        imageTintList = ColorStateList.valueOf(Color.parseColor("#CBD5E1"))
         setPadding(dp(7), dp(7), dp(7), dp(7))
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.argb(30, 255, 255, 255))
+            setColor(Color.argb(24, 255, 255, 255))
+            setStroke(dp(1), Color.parseColor("#252B3B"))
+        }
+        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
+            marginStart = dp(4)
         }
         setOnClickListener { onClick() }
     }
 
+    private fun cancelHandleLongPress() {
+        mainHandler.removeCallbacks(handleLongPressRunnable)
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
     private fun dp(value: Int): Int = (value * density).toInt()
 
+    /**
+     * Draws 4 stacked segmented neon vertical bars inside the collapsed edge handle:
+     * Astral Cyan (LISTEN), Amethyst (THINK), Emerald (ACT), Molten Amber (PAUSED).
+     */
+    private class SegmentedEdgeBarsView(context: Context) : View(context) {
+        private val density = context.resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+        private var activeState: OverlayVisualState = OverlayVisualState.IDLE
+        private var muted: Boolean = false
+
+        private val segments = listOf(
+            OverlayVisualState.LISTENING to 0xFF22D3EE.toInt(),
+            OverlayVisualState.THINKING to 0xFFA78BFA.toInt(),
+            OverlayVisualState.ACTING to 0xFF34D399.toInt(),
+            OverlayVisualState.PAUSED to 0xFFF59E0B.toInt(),
+        )
+
+        fun render(state: OverlayVisualState, micMuted: Boolean) {
+            activeState = state
+            muted = micMuted
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            val gap = 4f * density
+            val segH = ((h - gap * (segments.size - 1)) / segments.size).coerceAtLeast(4f * density)
+            val r = w / 2f
+
+            segments.forEachIndexed { idx, (segState, color) ->
+                val top = idx * (segH + gap)
+                rect.set(0f, top, w, top + segH)
+                val isStop = activeState == OverlayVisualState.STOPPED
+                val isHighlighted = when {
+                    isStop -> true
+                    muted && segState == OverlayVisualState.PAUSED -> true
+                    activeState == OverlayVisualState.IDLE -> true
+                    else -> activeState == segState
+                }
+                val drawColor = if (isStop) 0xFFEF4444.toInt() else color
+                val alpha = when {
+                    isStop -> 235
+                    activeState == OverlayVisualState.IDLE -> 150
+                    isHighlighted -> 255
+                    else -> 85
+                }
+                paint.color = Color.argb(alpha, Color.red(drawColor), Color.green(drawColor), Color.blue(drawColor))
+                canvas.drawRoundRect(rect, r, r, paint)
+            }
+        }
+    }
+
     companion object {
-        const val HANDLE_WIDTH_DP = 14
-        const val HANDLE_HEIGHT_DP = 62
+        private const val HANDLE_WIDTH_DP = 16
+        private const val HANDLE_HEIGHT_DP = 76
     }
 }

@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spread-wing active dragon for Awakening State B and Active Listening State C. Zero watermark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="220dp"
+    android:height="180dp"
+    android:viewportWidth="220"
+    android:viewportHeight="180">
+
+    <!-- Left spread wing -->
+    <path
+        android:fillColor="#FF151C29"
+        android:pathData="M100,82L64,34L22,52L34,90L54,116L76,98L94,96Z"
+        android:strokeColor="#FF475569"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M64,34L54,114M64,34L68,100M64,34L36,88"
+        android:strokeColor="#FF252B3B"
+        android:strokeWidth="1.2" />
+
+    <!-- Right spread wing -->
+    <path
+        android:fillColor="#FF151C29"
+        android:pathData="M120,82L156,34L198,52L186,90L166,116L144,98L126,96Z"
+        android:strokeColor="#FF475569"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M156,34L166,114M156,34L152,100M156,34L184,88"
+        android:strokeColor="#FF252B3B"
+        android:strokeWidth="1.2" />
+
+    <!-- Subtle cyan-amber rim streaks on upper wings -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M64,36L40,46M156,36L180,46"
+        android:strokeAlpha="0.65"
+        android:strokeColor="#FF22D3EE"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M56,92L64,104M164,92L156,104"
+        android:strokeAlpha="0.6"
+        android:strokeColor="#FFF59E0B"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.2" />
+
+    <!-- Sweeping tail -->
+    <path
+        android:fillColor="#FF1A2232"
+        android:pathData="M110,124C126,134 134,154 114,164C96,170 84,158 92,150C98,158 110,158 114,148C116,142 108,136 100,128Z"
+        android:strokeColor="#FF64748B"
+        android:strokeWidth="1.3" />
+
+    <!-- Armored chest & torso -->
+    <path
+        android:fillColor="#FF232C3E"
+        android:pathData="M110,64C124,68 128,88 124,110C120,126 112,136 110,138C108,136 100,126 96,110C92,88 96,68 110,64Z"
+        android:strokeColor="#FF94A3B8"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.3" />
+    <!-- Sternum glow plate -->
+    <path
+        android:fillColor="#FF334155"
+        android:pathData="M110,74L118,88L114,114L110,124L106,114L102,88Z" />
+
+    <!-- Claws -->
+    <path
+        android:fillColor="#FF273042"
+        android:pathData="M96,102L84,114L86,126L92,120L98,110Z"
+        android:strokeColor="#FF64748B"
+        android:strokeWidth="1.0" />
+    <path
+        android:fillColor="#FF273042"
+        android:pathData="M124,102L136,114L134,126L128,120L122,110Z"
+        android:strokeColor="#FF64748B"
+        android:strokeWidth="1.0" />
+
+    <!-- Neck & raised roaring head -->
+    <path
+        android:fillColor="#FF273042"
+        android:pathData="M102,70L100,52L112,42L122,48L118,62L114,72Z"
+        android:strokeColor="#FF94A3B8"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.2" />
+    <!-- Horns -->
+    <path
+        android:fillColor="#FF334155"
+        android:pathData="M104,46L96,28L109,43Z"
+        android:strokeColor="#FF94A3B8"
+        android:strokeWidth="1.0" />
+    <path
+        android:fillColor="#FF334155"
+        android:pathData="M114,44L122,26L119,46Z"
+        android:strokeColor="#FF94A3B8"
+        android:strokeWidth="1.0" />
+    <!-- Glowing Astral Cyan eyes -->
+    <path
+        android:fillColor="#FF22D3EE"
+        android:pathData="M105,49.5L109.5,51L106.5,52.8Z" />
+    <path
+        android:fillColor="#FF22D3EE"
+        android:pathData="M116,49.5L111.5,51L114.5,52.8Z" />
+</vector>

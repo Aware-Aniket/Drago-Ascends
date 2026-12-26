@@ -180,6 +180,9 @@ class MainActivity : ComponentActivity() {
                     onStopOrchestratorTask = { viewModel.stopOrchestratorTask("Stop Task button") },
                     onViewLatestTrace = viewModel::viewLatestTracePreview,
                     onClearTraces = viewModel::clearAllTraces,
+                    onSubmitDirectCommand = viewModel::submitDirectCommand,
+                    onCompleteOnboarding = viewModel::completeOnboarding,
+                    onReplayOnboarding = viewModel::replayOnboarding,
                 )
             }
         }

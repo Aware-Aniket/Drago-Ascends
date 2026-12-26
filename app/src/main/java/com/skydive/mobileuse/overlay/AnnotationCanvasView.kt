@@ -17,10 +17,16 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
 import com.skydive.mobileuse.accessibility.CoordinateMapper
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * Window 1: Full-screen transparent, non-touchable, non-focusable canvas for visual guidance.
- * Coordinates are supplied in normalized 0..1000 space aligned with [CoordinateMapper].
+ * Window 1: Full-screen transparent, non-touchable, non-focusable canvas for Drago visual guidance.
+ * - Target highlights: rounded Astral Cyan (#22D3EE) glow outline with compact top pill.
+ * - Tap ripples: concentric Emerald Act (#34D399) glowing pulse ripples (NO ghost cursor!).
+ * - Guidance arrows: smooth curved cyan bezier arc from glowing amber origin dot to arrowhead.
+ * - Captions: translucent Obsidian glass pill (#10131B) with crisp hairline rim.
  */
 class AnnotationCanvasView(
     context: Context,
@@ -80,6 +86,11 @@ class AnnotationCanvasView(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -88,16 +99,16 @@ class AnnotationCanvasView(
     }
     private val chipBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.argb(230, 18, 22, 28)
+        color = Color.argb(236, 16, 19, 27) // GlassSurface #10131B
     }
     private val labelTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = sp(13f)
+        color = Color.parseColor("#22D3EE")
+        textSize = sp(12.5f)
         isFakeBoldText = true
     }
     private val captionTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = sp(14f)
+        color = Color.parseColor("#F8FAFC")
+        textSize = sp(13.5f)
         isFakeBoldText = false
     }
     private val arrowPath = Path()
@@ -116,7 +127,7 @@ class AnnotationCanvasView(
         radiusNorm: Float = 52f,
         label: String? = null,
         colorArgb: Int = DEFAULT_ACCENT_COLOR,
-        durationMs: Long = 2400L,
+        durationMs: Long = DEFAULT_CIRCLE_DURATION_MS,
     ) {
         val id = nextId++
         circles += CircleItem(
@@ -263,71 +274,113 @@ class AnnotationCanvasView(
         val h = height
         if (w <= 0 || h <= 0) return
 
-        circles.forEach { drawCircleItem(canvas, it, w, h) }
-        arrows.forEach { drawArrowItem(canvas, it, w, h) }
+        circles.forEach { drawTargetHighlight(canvas, it, w, h) }
+        arrows.forEach { drawCurvedArrow(canvas, it, w, h) }
         ripples.forEach { drawRippleItem(canvas, it, w, h) }
         caption?.let { drawCaption(canvas, it, w, h) }
     }
 
-    private fun drawCircleItem(canvas: Canvas, item: CircleItem, w: Int, h: Int) {
+    private fun drawTargetHighlight(canvas: Canvas, item: CircleItem, w: Int, h: Int) {
         val cx = CoordinateMapper.denormalizeX(item.normX, w)
         val cy = CoordinateMapper.denormalizeY(item.normY, h)
-        val radiusPx = ((item.radiusNorm / 1000f) * w.coerceAtMost(h).toFloat()).coerceAtLeast(18f * density)
+        val radiusPx = ((item.radiusNorm / 1000f) * w.coerceAtMost(h).toFloat()).coerceAtLeast(22f * density)
 
-        fillPaint.color = withAlpha(item.colorArgb, 42)
-        canvas.drawCircle(cx, cy, radiusPx, fillPaint)
+        val halfW = (radiusPx * 1.35f).coerceAtMost(w * 0.45f)
+        val halfH = (radiusPx * 0.72f).coerceAtLeast(24f * density)
+        tempRect.set(
+            (cx - halfW).coerceAtLeast(10f * density),
+            (cy - halfH).coerceAtLeast(10f * density),
+            (cx + halfW).coerceAtMost(w - 10f * density),
+            (cy + halfH).coerceAtMost(h - 10f * density),
+        )
+        val corner = 14f * density
 
-        haloPaint.color = Color.argb(170, 0, 0, 0)
-        haloPaint.strokeWidth = 6f * density
-        canvas.drawCircle(cx, cy, radiusPx, haloPaint)
+        // Subtle cyan interior wash.
+        fillPaint.color = withAlpha(item.colorArgb, 28)
+        canvas.drawRoundRect(tempRect, corner, corner, fillPaint)
 
+        // Soft outer glow layers (keeps zero blur software-layer overhead).
+        glowPaint.color = withAlpha(item.colorArgb, 55)
+        glowPaint.strokeWidth = 9f * density
+        canvas.drawRoundRect(tempRect, corner, corner, glowPaint)
+
+        glowPaint.color = withAlpha(item.colorArgb, 95)
+        glowPaint.strokeWidth = 5f * density
+        canvas.drawRoundRect(tempRect, corner, corner, glowPaint)
+
+        // Crisp Astral Cyan border.
         strokePaint.color = item.colorArgb
-        strokePaint.strokeWidth = 3.2f * density
-        canvas.drawCircle(cx, cy, radiusPx, strokePaint)
+        strokePaint.strokeWidth = 2.4f * density
+        canvas.drawRoundRect(tempRect, corner, corner, strokePaint)
 
+        // Compact top label pill ("● Tap Wi-Fi").
         item.label?.let { label ->
-            val preferredY = cy - radiusPx - 14f * density
-            val labelCenterY = if (preferredY < 48f * density) cy + radiusPx + 18f * density else preferredY
-            drawLabelChip(canvas, label, cx, labelCenterY, w)
+            val preferredY = tempRect.top - 14f * density
+            val labelCenterY = if (preferredY < 48f * density) tempRect.bottom + 18f * density else preferredY
+            drawLabelChip(canvas, label, cx, labelCenterY, w, item.colorArgb)
         }
     }
 
-    private fun drawArrowItem(canvas: Canvas, item: ArrowItem, w: Int, h: Int) {
+    private fun drawCurvedArrow(canvas: Canvas, item: ArrowItem, w: Int, h: Int) {
         val sx = CoordinateMapper.denormalizeX(item.startNormX, w)
         val sy = CoordinateMapper.denormalizeY(item.startNormY, h)
         val ex = CoordinateMapper.denormalizeX(item.endNormX, w)
         val ey = CoordinateMapper.denormalizeY(item.endNormY, h)
 
-        val headLen = 18f * density
-        val head = OverlayGeometry.computeArrowHead(sx, sy, ex, ey, headLen)
+        val dx = ex - sx
+        val dy = ey - sy
+        val dist = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
+        // Smooth quadratic bend bowing perpendicular to the segment.
+        val perpX = -dy / dist
+        val perpY = dx / dist
+        val bend = (dist * 0.24f).coerceIn(24f * density, 96f * density)
+        val ctrlX = (sx + ex) / 2f + perpX * bend
+        val ctrlY = (sy + ey) / 2f + perpY * bend
 
-        haloPaint.color = Color.argb(170, 0, 0, 0)
-        haloPaint.strokeWidth = 7f * density
-        canvas.drawLine(sx, sy, ex, ey, haloPaint)
+        arrowPath.reset()
+        arrowPath.moveTo(sx, sy)
+        arrowPath.quadTo(ctrlX, ctrlY, ex, ey)
+
+        // Soft glow under the bezier arc.
+        glowPaint.color = withAlpha(item.colorArgb, 60)
+        glowPaint.strokeWidth = 9f * density
+        canvas.drawPath(arrowPath, glowPaint)
+
+        haloPaint.color = Color.argb(135, 0, 0, 0)
+        haloPaint.strokeWidth = 5.5f * density
+        canvas.drawPath(arrowPath, haloPaint)
+
         strokePaint.color = item.colorArgb
-        strokePaint.strokeWidth = 4f * density
-        canvas.drawLine(sx, sy, ex, ey, strokePaint)
+        strokePaint.strokeWidth = 3.2f * density
+        canvas.drawPath(arrowPath, strokePaint)
 
-        // Start dot anchor
-        fillPaint.color = item.colorArgb
-        canvas.drawCircle(sx, sy, 5f * density, fillPaint)
+        // Glowing Molten Amber origin dot (#F59E0B).
+        fillPaint.color = Color.argb(75, 245, 158, 11)
+        canvas.drawCircle(sx, sy, 11f * density, fillPaint)
+        fillPaint.color = AMBER_ORIGIN_COLOR
+        canvas.drawCircle(sx, sy, 5.5f * density, fillPaint)
 
-        if (head != null) {
-            arrowPath.reset()
-            arrowPath.moveTo(ex, ey)
-            arrowPath.lineTo(head.leftX, head.leftY)
-            arrowPath.lineTo(head.rightX, head.rightY)
-            arrowPath.close()
-            fillPaint.color = item.colorArgb
-            canvas.drawPath(arrowPath, fillPaint)
-            haloPaint.strokeWidth = 2f * density
-            canvas.drawPath(arrowPath, haloPaint)
-        }
+        // Tangent arrowhead aligned to the end of the quadratic bezier curve.
+        val angle = atan2(ey - ctrlY, ex - ctrlX)
+        val headLen = 14f * density
+        val spread = 0.58f
+        val leftX = ex - headLen * cos(angle - spread)
+        val leftY = ey - headLen * sin(angle - spread)
+        val rightX = ex - headLen * cos(angle + spread)
+        val rightY = ey - headLen * sin(angle + spread)
+
+        arrowPath.reset()
+        arrowPath.moveTo(leftX, leftY)
+        arrowPath.lineTo(ex, ey)
+        arrowPath.lineTo(rightX, rightY)
+        strokePaint.color = item.colorArgb
+        strokePaint.strokeWidth = 3.4f * density
+        canvas.drawPath(arrowPath, strokePaint)
 
         item.label?.let { label ->
-            val midX = (sx + ex) / 2f
-            val midY = (sy + ey) / 2f - 18f * density
-            drawLabelChip(canvas, label, midX, midY, w)
+            val midX = 0.25f * sx + 0.5f * ctrlX + 0.25f * ex
+            val midY = 0.25f * sy + 0.5f * ctrlY + 0.25f * ey - 18f * density
+            drawLabelChip(canvas, label, midX, midY, w, item.colorArgb)
         }
     }
 
@@ -337,49 +390,68 @@ class AnnotationCanvasView(
         val p = item.progress.coerceIn(0f, 1f)
         val alpha = ((1f - p) * 255f).toInt().coerceIn(0, 255)
         val outerRadius = (14f + 42f * p) * density
+        val midRadius = (10f + 24f * p) * density
 
-        // Soft tinted interior pulse.
-        fillPaint.color = withAlpha(item.colorArgb, (alpha * 0.26f).toInt())
+        // Concentric glowing Emerald Act (#34D399) ripple rings.
+        fillPaint.color = withAlpha(item.colorArgb, (alpha * 0.24f).toInt())
         canvas.drawCircle(cx, cy, outerRadius, fillPaint)
 
-        // Subtle dark halo for high contrast on both light and dark apps.
-        haloPaint.color = Color.argb((alpha * 0.55f).toInt(), 0, 0, 0)
-        haloPaint.strokeWidth = (6.8f - 2.2f * p) * density
+        haloPaint.color = Color.argb((alpha * 0.45f).toInt(), 0, 0, 0)
+        haloPaint.strokeWidth = (5.5f - 1.8f * p) * density
         canvas.drawCircle(cx, cy, outerRadius, haloPaint)
 
-        // Bright expanding cyan/emerald outer ring.
         strokePaint.color = withAlpha(item.colorArgb, alpha)
-        strokePaint.strokeWidth = (4.2f - 1.8f * p) * density
+        strokePaint.strokeWidth = (3.6f - 1.6f * p) * density
         canvas.drawCircle(cx, cy, outerRadius, strokePaint)
 
-        // Bright fading center dot with subtle dark rim.
-        val innerAlpha = ((1f - p * 1.15f).coerceIn(0f, 1f) * 245f).toInt()
-        val dotRadius = (7.2f - 3f * p) * density
-        fillPaint.color = Color.argb((innerAlpha * 0.5f).toInt(), 0, 0, 0)
+        strokePaint.color = withAlpha(item.colorArgb, (alpha * 0.8f).toInt())
+        strokePaint.strokeWidth = (2.6f - 1.2f * p) * density
+        canvas.drawCircle(cx, cy, midRadius, strokePaint)
+
+        // Bright fading center dot.
+        val innerAlpha = ((1f - p * 1.15f).coerceIn(0f, 1f) * 250f).toInt()
+        val dotRadius = (6.8f - 2.6f * p) * density
+        fillPaint.color = Color.argb((innerAlpha * 0.45f).toInt(), 0, 0, 0)
         canvas.drawCircle(cx, cy, dotRadius + 1.8f * density, fillPaint)
         fillPaint.color = withAlpha(Color.WHITE, innerAlpha)
         canvas.drawCircle(cx, cy, dotRadius, fillPaint)
     }
 
-    private fun drawLabelChip(canvas: Canvas, text: String, centerX: Float, centerY: Float, canvasWidth: Int) {
-        val padH = 10f * density
+    private fun drawLabelChip(
+        canvas: Canvas,
+        text: String,
+        centerX: Float,
+        centerY: Float,
+        canvasWidth: Int,
+        dotColor: Int,
+    ) {
+        val padH = 11f * density
         val padV = 5f * density
+        val dotSpace = 12f * density
         val textWidth = labelTextPaint.measureText(text)
         val fm = labelTextPaint.fontMetrics
-        val chipW = textWidth + padH * 2f
+        val chipW = textWidth + dotSpace + padH * 2f
         val chipH = (fm.descent - fm.ascent) + padV * 2f
-        val left = (centerX - chipW / 2f).coerceIn(8f * density, (canvasWidth - chipW - 8f * density).coerceAtLeast(8f * density))
+        val left = (centerX - chipW / 2f).coerceIn(
+            8f * density,
+            (canvasWidth - chipW - 8f * density).coerceAtLeast(8f * density),
+        )
         val top = (centerY - chipH / 2f).coerceAtLeast(8f * density)
         tempRect.set(left, top, left + chipW, top + chipH)
 
-        chipBgPaint.color = Color.argb(232, 16, 22, 30)
+        chipBgPaint.color = Color.argb(238, 16, 19, 27)
         canvas.drawRoundRect(tempRect, 999f, 999f, chipBgPaint)
-        strokePaint.color = Color.argb(90, 255, 255, 255)
-        strokePaint.strokeWidth = 1f * density
+        strokePaint.color = withAlpha(dotColor, 130)
+        strokePaint.strokeWidth = 1.2f * density
         canvas.drawRoundRect(tempRect, 999f, 999f, strokePaint)
 
+        // Leading glowing dot inside chip.
+        fillPaint.color = dotColor
+        canvas.drawCircle(left + padH + 3f * density, tempRect.centerY(), 3.2f * density, fillPaint)
+
+        labelTextPaint.color = dotColor
         val baseline = top + padV - fm.ascent
-        canvas.drawText(text, left + padH, baseline, labelTextPaint)
+        canvas.drawText(text, left + padH + dotSpace, baseline, labelTextPaint)
     }
 
     private fun drawCaption(canvas: Canvas, item: CaptionItem, w: Int, h: Int) {
@@ -390,8 +462,8 @@ class AnnotationCanvasView(
         val bottomInset = insets?.bottom ?: (24f * density).toInt()
 
         val outerMargin = (18f * density).toInt()
-        val padH = (16f * density).toInt()
-        val padV = (9f * density).toInt()
+        val padH = (18f * density).toInt()
+        val padV = (10f * density).toInt()
         val maxTextWidth = (w - outerMargin * 2 - padH * 2).coerceAtLeast(100)
 
         val a = item.alpha.coerceIn(0f, 1f)
@@ -408,14 +480,14 @@ class AnnotationCanvasView(
         val left = (w - boxW) / 2f
         val top = when (item.position) {
             CaptionPosition.TOP -> topInset + 14f * density
-            CaptionPosition.BOTTOM -> h - bottomInset - boxH - 20f * density
+            CaptionPosition.BOTTOM -> h - bottomInset - boxH - 22f * density
         }
-        val corner = if (layout.lineCount <= 1) 999f else 20f * density
+        val corner = if (layout.lineCount <= 1) 999f else 18f * density
         tempRect.set(left, top, left + boxW, top + boxH)
 
-        chipBgPaint.color = Color.argb((228 * a).toInt(), 15, 23, 42)
+        chipBgPaint.color = Color.argb((232 * a).toInt(), 16, 19, 27)
         canvas.drawRoundRect(tempRect, corner, corner, chipBgPaint)
-        strokePaint.color = Color.argb((125 * a).toInt(), 56, 189, 248)
+        strokePaint.color = Color.argb((170 * a).toInt(), 37, 43, 59) // HairlineRim #252B3B
         strokePaint.strokeWidth = 1.2f * density
         canvas.drawRoundRect(tempRect, corner, corner, strokePaint)
 
@@ -445,8 +517,9 @@ class AnnotationCanvasView(
         Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
     companion object {
-        const val DEFAULT_ACCENT_COLOR = 0xFF38BDF8.toInt()
-        const val DEFAULT_RIPPLE_COLOR = 0xFF34D399.toInt()
+        const val DEFAULT_ACCENT_COLOR = 0xFF22D3EE.toInt() // Astral Cyan
+        const val DEFAULT_RIPPLE_COLOR = 0xFF34D399.toInt() // Emerald Act
+        private const val AMBER_ORIGIN_COLOR = 0xFFF59E0B.toInt() // Molten Amber
         const val DEFAULT_RIPPLE_DURATION_MS = 600L
         const val DEFAULT_CIRCLE_DURATION_MS = 3500L
     }

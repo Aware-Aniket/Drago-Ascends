@@ -57,7 +57,7 @@ class QuickSettingsTileService : TileService() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Unable to open the Quick Settings voice handoff", e)
-            Toast.makeText(this, "Skydive could not start listening.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Drago Ascends could not start listening.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -85,7 +85,7 @@ class QuickSettingsTileService : TileService() {
             voiceActive -> "Starting voice…"
             taskRunning -> "Agent running · tap to stop"
             ready -> "Tap to start listening"
-            else -> "Open Skydive to set up"
+            else -> "Open app to set up"
         }
         tile.contentDescription = tile.subtitle
         tile.updateTile()
@@ -138,7 +138,7 @@ class QuickSettingsTileService : TileService() {
             @Suppress("DEPRECATION")
             startActivityAndCollapse(intent)
         }
-        Toast.makeText(this, "Grant microphone permission and enable Skydive Accessibility.", Toast.LENGTH_LONG)
+        Toast.makeText(this, "Grant microphone permission and enable Drago Ascends Accessibility.", Toast.LENGTH_LONG)
             .show()
     }
 

@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Onboarding hero: Drago armored dragon head shield crest with crossed steel chains. Zero watermark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="180dp"
+    android:height="180dp"
+    android:viewportWidth="180"
+    android:viewportHeight="180">
+
+    <!-- Crossed steel chains behind shield -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,116L62,138M156,116L118,138"
+        android:strokeColor="#FF334155"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.5" />
+    <path
+        android:fillColor="#FF10131B"
+        android:pathData="M20,113l14,8l-3,5l-14,-8z"
+        android:strokeColor="#FF64748B"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#FF10131B"
+        android:pathData="M38,123l14,8l-3,5l-14,-8z"
+        android:strokeColor="#FF64748B"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#FF10131B"
+        android:pathData="M160,113l-14,8l3,5l14,-8z"
+        android:strokeColor="#FF64748B"
+        android:strokeWidth="1.8" />
+    <path
+        android:fillColor="#FF10131B"
+        android:pathData="M142,123l-14,8l3,5l14,-8z"
+        android:strokeColor="#FF64748B"
+        android:strokeWidth="1.8" />
+
+    <!-- Outer armored shield -->
+    <path
+        android:pathData="M90,22L136,36L132,96C129,122 113,144 90,158C67,144 51,122 48,96L44,36Z"
+        android:strokeColor="#FF475569"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="90"
+                android:endY="158"
+                android:startX="90"
+                android:startY="22"
+                android:type="linear">
+                <item android:color="#FF1E2433" android:offset="0.0" />
+                <item android:color="#FF10131B" android:offset="0.6" />
+                <item android:color="#FF0B0E14" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Inner shield bevel -->
+    <path
+        android:fillColor="#FF0D1119"
+        android:pathData="M90,30L128,42L125,94C122,116 109,136 90,148C71,136 58,116 55,94L52,42Z"
+        android:strokeColor="#FF252B3B"
+        android:strokeWidth="1.5" />
+
+    <!-- Front-facing fierce sculpted dragon head -->
+    <!-- Outer horns -->
+    <path
+        android:fillColor="#FF2A3244"
+        android:pathData="M68,62L60,32L76,54Z"
+        android:strokeColor="#FF64748B"
+        android:strokeWidth="1.2" />
+    <path
+        android:fillColor="#FF2A3244"
+        android:pathData="M112,62L120,32L104,54Z"
+        android:strokeColor="#FF64748B"
+        android:strokeWidth="1.2" />
+    <!-- Cheek spikes -->
+    <path
+        android:fillColor="#FF1C2332"
+        android:pathData="M58,88L46,80L61,78L49,68L66,70Z"
+        android:strokeColor="#FF475569"
+        android:strokeWidth="1.1" />
+    <path
+        android:fillColor="#FF1C2332"
+        android:pathData="M122,88L134,80L119,78L131,68L114,70Z"
+        android:strokeColor="#FF475569"
+        android:strokeWidth="1.1" />
+    <!-- Crown & brow armor -->
+    <path
+        android:fillColor="#FF222A3A"
+        android:pathData="M90,46L102,58L116,66L114,88L104,104L100,126L90,134L80,126L76,104L66,88L64,66L78,58Z"
+        android:strokeColor="#FF64748B"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4" />
+    <!-- Center crest diamond plates -->
+    <path
+        android:fillColor="#FF303A50"
+        android:pathData="M90,50L97,64L90,78L83,64Z" />
+    <path
+        android:fillColor="#FF171D29"
+        android:pathData="M90,78L102,88L98,118L90,128L82,118L78,88Z"
+        android:strokeColor="#FF3B445A"
+        android:strokeWidth="1.0" />
+    <!-- Snout ridge & nostrils -->
+    <path
+        android:fillColor="#FF2B3447"
+        android:pathData="M90,82L95,96L93,116L90,122L87,116L85,96Z" />
+    <path
+        android:fillColor="#FF080A0F"
+        android:pathData="M84,114L88,118L85,120Z" />
+    <path
+        android:fillColor="#FF080A0F"
+        android:pathData="M96,114L92,118L95,120Z" />
+    <!-- Fierce glowing molten amber eyes -->
+    <path
+        android:fillColor="#FFF59E0B"
+        android:pathData="M71,79L83,84L76,89Z" />
+    <path
+        android:fillColor="#FFFDE68A"
+        android:pathData="M74,82L80,84.5L76.5,87Z" />
+    <path
+        android:fillColor="#FFF59E0B"
+        android:pathData="M109,79L97,84L104,89Z" />
+    <path
+        android:fillColor="#FFFDE68A"
+        android:pathData="M106,82L100,84.5L103.5,87Z" />
+</vector>

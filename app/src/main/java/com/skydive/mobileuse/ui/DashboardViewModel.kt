@@ -115,6 +115,7 @@ class DashboardViewModel(
                         cloudModelId = s.cloudModelId,
                         hasApiKey = s.hasApiKey,
                         pacing = s.pacing,
+                        onboardingCompleted = s.onboardingCompleted,
                         orchestrator = current.orchestrator.copy(
                             thinkEnabled = s.thinkEnabled,
                             visionModeEnabled = s.visionModeEnabled,
@@ -213,6 +214,7 @@ class DashboardViewModel(
     private fun loadInitialState(): DashboardUiState {
         val s = runtime.settings.value
         return DashboardUiState(
+            onboardingCompleted = s.onboardingCompleted,
             providerMode = s.providerMode,
             baseUrl = s.localBaseUrl,
             modelId = s.localModelId,
@@ -758,6 +760,21 @@ class DashboardViewModel(
         val goal = _uiState.value.orchestrator.goalDraft.trim()
         if (goal.isEmpty()) return
         runtime.startTask(goal)
+    }
+
+    fun submitDirectCommand(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { it.copy(orchestrator = it.orchestrator.copy(goalDraft = clean)) }
+        runtime.orchestrator.onUserCommand(clean, runtime.buildOrchestratorConfig())
+    }
+
+    fun completeOnboarding() {
+        runtime.setOnboardingCompleted(true)
+    }
+
+    fun replayOnboarding() {
+        runtime.setOnboardingCompleted(false)
     }
 
     fun stopOrchestratorTask(reason: String = "Stopped from Dashboard") {

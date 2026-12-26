@@ -2,30 +2,43 @@ package com.skydive.mobileuse.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val SkyPrimary = Color(0xFF0B57D0)
-val SkySecondary = Color(0xFF00639B)
-val SkyTertiary = Color(0xFF146C2E)
+// Drago Design System — Locked Dark Palette
+val ObsidianVoid = Color(0xFF080A0F)
+val GlassSurface = Color(0xFF10131B)
+val GlassElevated = Color(0xFF151A25)
+val HairlineRim = Color(0xFF252B3B)
+val MoltenAmber = Color(0xFFF59E0B)
+val MoltenAmberBright = Color(0xFFFBBF24)
+val AstralCyan = Color(0xFF22D3EE)
+val EmeraldAct = Color(0xFF34D399)
+val AmethystThink = Color(0xFFA78BFA)
+val CrimsonStop = Color(0xFFEF4444)
+val CrimsonSoft = Color(0xFFF87171)
 
-val StatusOkContainerLight = Color(0xFFD7F5DC)
-val StatusOkOnContainerLight = Color(0xFF0B461B)
-val StatusOkDotLight = Color(0xFF188038)
+val DragoTextPrimary = Color(0xFFF8FAFC)
+val DragoTextSecondary = Color(0xFF94A3B8)
+val DragoTextMuted = Color(0xFF64748B)
 
-val StatusWarnContainerLight = Color(0xFFFEF0C7)
-val StatusWarnOnContainerLight = Color(0xFF6A4000)
-val StatusWarnDotLight = Color(0xFFD97706)
+// Semantic status containers matching the obsidian palette
+val StatusOkContainerDark = Color(0xFF0E2A24)
+val StatusOkOnContainerDark = Color(0xFF6EE7B7)
+val StatusOkDotDark = EmeraldAct
 
-val StatusErrorContainerLight = Color(0xFFFCE8E6)
-val StatusErrorOnContainerLight = Color(0xFF8C1D18)
-val StatusErrorDotLight = Color(0xFFD93025)
+val StatusWarnContainerDark = Color(0xFF2B1F0B)
+val StatusWarnOnContainerDark = Color(0xFFFCD34D)
+val StatusWarnDotDark = MoltenAmber
 
-val StatusOkContainerDark = Color(0xFF123C1E)
-val StatusOkOnContainerDark = Color(0xFF9EE6AF)
-val StatusOkDotDark = Color(0xFF4ADE80)
+val StatusErrorContainerDark = Color(0xFF2E1215)
+val StatusErrorOnContainerDark = Color(0xFFFCA5A5)
+val StatusErrorDotDark = CrimsonStop
 
-val StatusWarnContainerDark = Color(0xFF4A2E00)
-val StatusWarnOnContainerDark = Color(0xFFFBD38D)
-val StatusWarnDotDark = Color(0xFFFBBF24)
-
-val StatusErrorContainerDark = Color(0xFF4C1412)
-val StatusErrorOnContainerDark = Color(0xFFF6AEA9)
-val StatusErrorDotDark = Color(0xFFF87171)
+// Keep light-name aliases pointed to dark tokens so legacy cards stay cohesive.
+val StatusOkContainerLight = StatusOkContainerDark
+val StatusOkOnContainerLight = StatusOkOnContainerDark
+val StatusOkDotLight = StatusOkDotDark
+val StatusWarnContainerLight = StatusWarnContainerDark
+val StatusWarnOnContainerLight = StatusWarnOnContainerDark
+val StatusWarnDotLight = StatusWarnDotDark
+val StatusErrorContainerLight = StatusErrorContainerDark
+val StatusErrorOnContainerLight = StatusErrorOnContainerDark
+val StatusErrorDotLight = StatusErrorDotDark

@@ -9,11 +9,11 @@ enum class OverlayVisualState(
     val colorArgb: Int,
 ) {
     IDLE("IDLE", 0xFF94A3B8.toInt()),
-    LISTENING("LISTEN", 0xFF38BDF8.toInt()),
+    LISTENING("LISTEN", 0xFF22D3EE.toInt()),
     THINKING("THINK", 0xFFA78BFA.toInt()),
-    ACTING("ACT", 0xFF4ADE80.toInt()),
-    PAUSED("PAUSED", 0xFFFBBF24.toInt()),
-    STOPPED("STOP", 0xFFF87171.toInt()),
+    ACTING("ACT", 0xFF34D399.toInt()),
+    PAUSED("PAUSED", 0xFFF59E0B.toInt()),
+    STOPPED("STOP", 0xFFEF4444.toInt()),
 }
 
 enum class CaptionPosition {
