@@ -19,9 +19,10 @@
 
 ### 2. AccessibilityService & Overlays
 - Overlay windows MUST use `WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY` obtained from the `AccessibilityService` context (trusted window exempt from Android 12+ untrusted-touch blocking).
-- Split overlays into TWO separate windows:
+- Split overlays into TWO separate windows (plus one transient watcher when running):
   1. Full-screen Annotation Canvas: `FLAG_NOT_TOUCHABLE or FLAG_NOT_FOCUSABLE or FLAG_LAYOUT_IN_SCREEN`, `PixelFormat.TRANSPARENT`.
   2. Compact Floating Control/Stop Pill: `FLAG_NOT_FOCUSABLE` (NEVER omit `FLAG_NOT_FOCUSABLE` or the soft keyboard and Back button will break).
+  3. Transient `1×1 FLAG_WATCH_OUTSIDE_TOUCH` watcher (`FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCHABLE`): attached ONLY while an orchestrator task is actively running and no confirmation modal is open, for TalkBack-independent user touch override.
 
 ### 3. Laptop-Server & Optional On-Device/Cloud Brain Rules
 - **Laptop Local Server (`LocalServerBrain` - Default, Zero API Key):**

@@ -91,6 +91,8 @@ data class RuntimeSettingsSnapshot(
     val vadSensitivity: VadSensitivity = VadSensitivity.NORMAL,
     val voskSpeechGateEnabled: Boolean = true,
     val continuousMidTaskMode: ContinuousMidTaskMode = ContinuousMidTaskMode.QUEUE,
+    val onboardingCompleted: Boolean = false,
+    val soundEffectsEnabled: Boolean = true,
 )
 
 enum class HapticKind {
@@ -569,6 +571,16 @@ class AgentRuntimeHolder private constructor(context: Context) {
         Log.d(TAG, "Continuous mid-task mode updated to ${mode.name}")
     }
 
+    fun setOnboardingCompleted(completed: Boolean) {
+        _settings.update { it.copy(onboardingCompleted = completed) }
+        prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
+    }
+
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        _settings.update { it.copy(soundEffectsEnabled = enabled) }
+        prefs.edit().putBoolean(KEY_SOUND_EFFECTS_ENABLED, enabled).apply()
+    }
+
     fun onExternalUserTouch(source: String) {
         orchestrator.onExternalUserTouch(source)
     }
@@ -605,7 +617,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
         if (!granted) {
             Log.w(TAG, "Control pill Mic tap blocked: RECORD_AUDIO not granted; launching MainActivity")
             MobileUseAccessibilityService.instance?.overlayController?.let { controller ->
-                controller.showCaptionBanner("Grant microphone permission in Skydive", durationMs = 2000L)
+                controller.showCaptionBanner("Grant microphone permission in Drago Ascends", durationMs = 2000L)
                 controller.launchMainForVoiceCommand()
             }
             return
@@ -796,6 +808,8 @@ class AgentRuntimeHolder private constructor(context: Context) {
         val midTaskName = prefs.getString(KEY_CONTINUOUS_MID_TASK_MODE, ContinuousMidTaskMode.QUEUE.name)
         val continuousMidTaskMode = ContinuousMidTaskMode.entries.firstOrNull { it.name == midTaskName }
             ?: ContinuousMidTaskMode.QUEUE
+        val onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+        val soundEffectsEnabled = prefs.getBoolean(KEY_SOUND_EFFECTS_ENABLED, true)
         return RuntimeSettingsSnapshot(
             providerMode = mode,
             localBaseUrl = localBase,
@@ -810,6 +824,8 @@ class AgentRuntimeHolder private constructor(context: Context) {
             vadSensitivity = vadSensitivity,
             voskSpeechGateEnabled = voskSpeechGateEnabled,
             continuousMidTaskMode = continuousMidTaskMode,
+            onboardingCompleted = onboardingCompleted,
+            soundEffectsEnabled = soundEffectsEnabled,
         )
     }
 
@@ -844,6 +860,8 @@ class AgentRuntimeHolder private constructor(context: Context) {
         private const val KEY_VAD_SENSITIVITY = "cloud_stt_vad_sensitivity"
         private const val KEY_VOSK_SPEECH_GATE_ENABLED = "vosk_speech_gate_enabled"
         private const val KEY_CONTINUOUS_MID_TASK_MODE = "continuous_mid_task_mode"
+        private const val KEY_ONBOARDING_COMPLETED = "drago_onboarding_completed"
+        private const val KEY_SOUND_EFFECTS_ENABLED = "drago_sound_effects_enabled"
         private const val STOP_DEDUP_WINDOW_MS = 400L
 
         @Volatile

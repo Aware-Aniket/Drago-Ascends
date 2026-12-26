@@ -115,6 +115,8 @@ class DashboardViewModel(
                         cloudModelId = s.cloudModelId,
                         hasApiKey = s.hasApiKey,
                         pacing = s.pacing,
+                        onboardingCompleted = s.onboardingCompleted,
+                        soundEffectsEnabled = s.soundEffectsEnabled,
                         orchestrator = current.orchestrator.copy(
                             thinkEnabled = s.thinkEnabled,
                             visionModeEnabled = s.visionModeEnabled,
@@ -213,6 +215,8 @@ class DashboardViewModel(
     private fun loadInitialState(): DashboardUiState {
         val s = runtime.settings.value
         return DashboardUiState(
+            onboardingCompleted = s.onboardingCompleted,
+            soundEffectsEnabled = s.soundEffectsEnabled,
             providerMode = s.providerMode,
             baseUrl = s.localBaseUrl,
             modelId = s.localModelId,
@@ -388,7 +392,7 @@ class DashboardViewModel(
                     current.copy(
                         diagnostic = current.diagnostic.copy(
                             dumpCountdownSec = null,
-                            lastDumpError = "Accessibility service is not bound. Enable Skydive Mobile Use in Accessibility Settings.",
+                            lastDumpError = "Accessibility service is not bound. Enable Drago Ascends in Accessibility Settings.",
                         ),
                     )
                 }
@@ -676,7 +680,7 @@ class DashboardViewModel(
     fun showTestCaption() {
         val service = requireOverlayService() ?: return
         service.overlayController.showCaptionBanner(
-            text = "Skydive Phase 2 · Caption banner active (non-touchable)",
+            text = "Drago Ascends Phase 2 · Caption banner active (non-touchable)",
             position = CaptionPosition.BOTTOM,
             durationMs = 3000L,
         )
@@ -758,6 +762,25 @@ class DashboardViewModel(
         val goal = _uiState.value.orchestrator.goalDraft.trim()
         if (goal.isEmpty()) return
         runtime.startTask(goal)
+    }
+
+    fun submitDirectCommand(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { it.copy(orchestrator = it.orchestrator.copy(goalDraft = clean)) }
+        runtime.orchestrator.onUserCommand(clean, runtime.buildOrchestratorConfig())
+    }
+
+    fun completeOnboarding() {
+        runtime.setOnboardingCompleted(true)
+    }
+
+    fun replayOnboarding() {
+        runtime.setOnboardingCompleted(false)
+    }
+
+    fun onSoundEffectsToggled(enabled: Boolean) {
+        runtime.setSoundEffectsEnabled(enabled)
     }
 
     fun stopOrchestratorTask(reason: String = "Stopped from Dashboard") {
@@ -868,7 +891,7 @@ class DashboardViewModel(
     fun speakSampleReplyForInterruptTest() {
         voiceLoopbackJob?.cancel()
         voiceEngine.speak(
-            "Skydive local voice playback is active. Tap Interrupt or the red Stop button on the floating pill anytime to verify instant barge-in.",
+            "Drago Ascends local voice playback is active. Tap Interrupt or the red Stop button on the floating pill anytime to verify instant barge-in.",
         )
     }
 
@@ -1278,7 +1301,7 @@ class DashboardViewModel(
         val service = MobileUseAccessibilityService.instance
         if (service == null) {
             appendSafetyAudit(
-                "BLOCK: Accessibility Service not bound — enable Skydive Mobile Use to display ConfirmationModalView.",
+                "BLOCK: Accessibility Service not bound — enable Drago Ascends to display ConfirmationModalView.",
                 "BLOCK",
             )
             return
@@ -1401,7 +1424,7 @@ class DashboardViewModel(
     private fun requireOverlayService(): MobileUseAccessibilityService? {
         val service = MobileUseAccessibilityService.instance
         if (service == null) {
-            setOverlayError("Accessibility service is not bound. Enable Skydive Mobile Use in Accessibility Settings.")
+            setOverlayError("Accessibility service is not bound. Enable Drago Ascends in Accessibility Settings.")
             return null
         }
         _uiState.update { current ->

@@ -62,6 +62,12 @@ class QuickSettingsVoiceService : Service() {
             requestTileRefresh()
             return
         }
+        if (!MobileUseAccessibilityService.isConnected.value || MobileUseAccessibilityService.instance == null) {
+            Log.w(TAG, "Refusing Quick Settings voice session while Accessibility Service is unbound")
+            stopSelf(startId)
+            requestTileRefresh()
+            return
+        }
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -124,6 +130,19 @@ class QuickSettingsVoiceService : Service() {
                 }
             }
         }
+        serviceScope.launch {
+            MobileUseAccessibilityService.isConnected.collect { connected ->
+                requestTileRefresh()
+                if (isRunning && !connected) {
+                    Log.w(TAG, "Accessibility disconnected mid-session; stopping Quick Settings voice cleanly")
+                    stopListening(
+                        startId = 0,
+                        reason = "Accessibility service disconnected",
+                        stopAgentTask = true,
+                    )
+                }
+            }
+        }
     }
 
     private fun stopListening(startId: Int, reason: String, stopAgentTask: Boolean) {
@@ -157,7 +176,7 @@ class QuickSettingsVoiceService : Service() {
         )
         return androidx.core.app.NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile_voice)
-            .setContentTitle("Skydive voice session active")
+            .setContentTitle("Drago Ascends voice session active")
             .setContentText("Voice is starting or listening. Tap Stop to end the session.")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
@@ -172,10 +191,10 @@ class QuickSettingsVoiceService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                "Skydive voice session",
+                "Drago Ascends voice session",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Shown while Skydive listens for voice commands."
+                description = "Shown while Drago Ascends listens for voice commands."
             },
         )
     }

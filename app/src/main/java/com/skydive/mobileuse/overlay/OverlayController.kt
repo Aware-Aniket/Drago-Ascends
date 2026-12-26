@@ -696,7 +696,7 @@ class OverlayController(
             Log.w(TAG, "Overlay pill Mic single-tap (#$nextCount): callback unbound, launching MainActivity")
             if (annotationCanvas != null && controlPill != null) {
                 annotationCanvas?.showCaptionBanner(
-                    text = "Open Skydive to arm voice",
+                    text = "Open Drago Ascends to arm voice",
                     position = CaptionPosition.BOTTOM,
                     durationMs = 1800L,
                 )
@@ -747,6 +747,7 @@ class OverlayController(
             scheduleAutoCollapse(delayMs = STOP_COLLAPSE_DELAY_MS)
         }
         Log.w("SafetyGate", "EMERGENCY STOP (#$nextCount) from $source: cleared annotations, set STOPPED, resetting touch")
+        Log.d(TAG, "ControlPill STOP dispatched -> source=$source")
         onStopCallback?.invoke(source)
 
         controllerScope.launch {

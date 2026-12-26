@@ -34,6 +34,8 @@ class QuickSettingsTileService : TileService() {
             )
         } else if (hasRequiredSetup()) {
             launchVoiceEntryActivity()
+        } else if (hasAudioPermission() && isAccessibilityServiceEnabled() && !isAccessibilityServiceBound()) {
+            openAppForAccessibilityReconnect()
         } else {
             openAppForSetup()
         }
@@ -57,13 +59,14 @@ class QuickSettingsTileService : TileService() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Unable to open the Quick Settings voice handoff", e)
-            Toast.makeText(this, "Skydive could not start listening.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Drago Ascends could not start listening.", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun renderTile() {
         val tile = qsTile ?: return
         val ready = hasRequiredSetup()
+        val needsReconnect = hasAudioPermission() && isAccessibilityServiceEnabled() && !isAccessibilityServiceBound()
         val runtime = AgentRuntimeHolder.peek()
         val voiceState = runtime?.voiceState?.value
         val voiceActive = QuickSettingsVoiceService.isRunning || voiceState?.continuousMode == true
@@ -84,20 +87,25 @@ class QuickSettingsTileService : TileService() {
             processing -> "Voice active · tap to stop"
             voiceActive -> "Starting voice…"
             taskRunning -> "Agent running · tap to stop"
+            needsReconnect -> "Reconnect Accessibility"
             ready -> "Tap to start listening"
-            else -> "Open Skydive to set up"
+            else -> "Open app to set up"
         }
         tile.contentDescription = tile.subtitle
         tile.updateTile()
     }
 
-    private fun hasRequiredSetup(): Boolean {
-        val audioGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-        return audioGranted && isAccessibilityServiceEnabled()
-    }
+    private fun hasAudioPermission(): Boolean = ContextCompat.checkSelfPermission(
+        this,
+        Manifest.permission.RECORD_AUDIO,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    private fun isAccessibilityServiceBound(): Boolean =
+        MobileUseAccessibilityService.isConnected.value &&
+            MobileUseAccessibilityService.instance != null
+
+    private fun hasRequiredSetup(): Boolean =
+        hasAudioPermission() && isAccessibilityServiceEnabled() && isAccessibilityServiceBound()
 
     private fun isAccessibilityServiceEnabled(): Boolean {
         val expected = ComponentName(this, MobileUseAccessibilityService::class.java)
@@ -122,6 +130,29 @@ class QuickSettingsTileService : TileService() {
         }
     }
 
+    private fun openAppForAccessibilityReconnect() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val pendingIntent = android.app.PendingIntent.getActivity(
+                this,
+                2,
+                intent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            )
+            startActivityAndCollapse(pendingIntent)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(intent)
+        }
+        Toast.makeText(
+            this,
+            "Drago Ascends Accessibility isn't connected — toggle it OFF → ON in Settings.",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
     private fun openAppForSetup() {
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -138,7 +169,7 @@ class QuickSettingsTileService : TileService() {
             @Suppress("DEPRECATION")
             startActivityAndCollapse(intent)
         }
-        Toast.makeText(this, "Grant microphone permission and enable Skydive Accessibility.", Toast.LENGTH_LONG)
+        Toast.makeText(this, "Grant microphone permission and enable Drago Ascends Accessibility.", Toast.LENGTH_LONG)
             .show()
     }
 
