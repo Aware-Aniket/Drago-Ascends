@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Evaluate an optional visual-first mode where a multimodal model receives recent screen frames during an active task. This could help Skydive recognize visible controls that are absent from Android's accessibility hierarchy and verify whether an action changed the screen.
+Evaluate an optional visual-first mode where a multimodal model receives recent screen frames during an active task. This could help Drago Ascends recognize visible controls that are absent from Android's accessibility hierarchy and verify whether an action changed the screen.
 
 This is an architectural proposal, not a request to remove accessibility support or weaken the deterministic safety gate. It does not claim that live visual input alone fixes the coordinate-tap safety issue reported in [issue #1](https://github.com/Aware-Aniket/Drago-Ascends/issues/1).
 
@@ -15,9 +15,9 @@ This is an architectural proposal, not a request to remove accessibility support
 
 Relevant implementation:
 
-- [`HybridPerception.kt`](../app/src/main/java/com/skydive/mobileuse/orchestrator/HybridPerception.kt)
-- [`ScreenCaptureService.kt`](../app/src/main/java/com/skydive/mobileuse/service/ScreenCaptureService.kt)
-- [`MobileUseOrchestrator.kt`](../app/src/main/java/com/skydive/mobileuse/orchestrator/MobileUseOrchestrator.kt)
+- [`HybridPerception.kt`](../app/src/main/java/com/drago/ascends/orchestrator/HybridPerception.kt)
+- [`ScreenCaptureService.kt`](../app/src/main/java/com/drago/ascends/service/ScreenCaptureService.kt)
+- [`MobileUseOrchestrator.kt`](../app/src/main/java/com/drago/ascends/orchestrator/MobileUseOrchestrator.kt)
 
 ## Potential approach
 

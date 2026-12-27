@@ -8,11 +8,11 @@ plugins {
 }
 
 android {
-    namespace = "com.skydive.mobileuse"
+    namespace = "com.drago.ascends"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.skydive.mobileuse"
+        applicationId = "com.drago.ascends"
         minSdk = 31
         targetSdk = 36
         versionCode = 1

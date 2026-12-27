@@ -1,4 +1,4 @@
-# Drago Ascends (`com.skydive.mobileuse`)
+# Drago Ascends (`com.drago.ascends`)
 
 **ForgeHacks Dec 2026 — AI for Social Good**
 
@@ -14,7 +14,7 @@
 
 ```mermaid
 flowchart TD
-    UI["Skydive Home (Compose UI)\nHero Voice Button · Local/API Chip · Diagnostics"] -->|"observes StateFlows"| Holder["AgentRuntimeHolder\n(App/Service-Scoped Singleton)"]
+    UI["Drago Ascends Home (Compose UI)\nHero Voice Button · Local/API Chip · Diagnostics"] -->|"observes StateFlows"| Holder["AgentRuntimeHolder\n(App/Service-Scoped Singleton)"]
     A11ySvc["MobileUseAccessibilityService\n(Vol-Down x2 Kill Switch · WindowMetrics)"] <--> Holder
     Holder --> Voice["LocalVoiceEngine\n(Vosk Streaming | API Voice STT | Android STT)"]
     Holder --> Orch["MobileUseOrchestrator\n(FIFO Queue · Anti-Loop Breaker · 1-Turn Tutor)"]
@@ -51,7 +51,7 @@ flowchart TD
   - Window 3 (transient `1×1` watcher): Transparent `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE | FLAG_WATCH_OUTSIDE_TOUCH` overlay attached **only** while a task is actively running with no confirmation modal open so physical touches anywhere cancel cleanly even without TalkBack.
   - **User-Always-Wins Touch Override:** Physical touches outside `GestureExecutor`'s `±150 ms` dispatch window cancel the active task and queue immediately (voice stays on), showing `"You have control"` for `2.5 s` before yielding cleanly to `IDLE`.
 - **App/Service-Scoped Runtime (`AgentRuntimeHolder`)**
-  - Owns `MobileUseOrchestrator`, `LocalVoiceEngine`, brains, `ApiKeySecureStore`, and `TraceLogger`. Pressing `GlobalAction(BACK)`, Home, or minimizing Skydive keeps active tasks and Continuous Voice Mode alive over any app.
+  - Owns `MobileUseOrchestrator`, `LocalVoiceEngine`, brains, `ApiKeySecureStore`, and `TraceLogger`. Pressing `GlobalAction(BACK)`, Home, or minimizing Drago Ascends keeps active tasks and Continuous Voice Mode alive over any app.
 - **`open_app(app_name)` & Deterministic Automation**
   - Android 16 (`API 36`) `<queries>` visibility for `ACTION_MAIN` / `CATEGORY_LAUNCHER` resolves installed apps via aliases/exact/prefix/substring matching.
   - Mandatory pre-execution `SafetyGateEngine` check blocks sensitive packages (`packageinstaller`, `permissioncontroller`, `miui.securitycenter`, banking/UPI apps, etc.) before launching.
@@ -99,16 +99,16 @@ adb shell am get-current-user
 adb install --no-streaming -r --user 10 app/build/outputs/apk/debug/app-debug.apk
 
 # Verify isolation
-adb shell pm list packages --user 0 com.skydive.mobileuse   # should be empty
-adb shell pm list packages --user 10 com.skydive.mobileuse  # package:com.skydive.mobileuse
+adb shell pm list packages --user 0 com.drago.ascends   # should be empty
+adb shell pm list packages --user 10 com.drago.ascends  # package:com.drago.ascends
 ```
 *(Note: On HyperOS `OS3.0`, keep First Space active when running `adb install --no-streaming -r --user 10` so the install confirmation dialog appears, then switch back to Second Space to launch.)*
 
 ### 4. First Launch on Device
-1. Open **Skydive** and expand **Developer Diagnostics** to enable **Skydive Mobile Use** in Accessibility Settings and grant **RECORD_AUDIO** (and **POST_NOTIFICATIONS** if using MediaProjection capture).
-2. *(Optional)* To use a Cloud API provider instead of Local Ollama, tap the **`Local`** chip on **Skydive Home** (or open **Developer Diagnostics → Brain Provider**), select a preset (`Gemini`, `Adaption`, `OpenRouter`, `OpenAI`, `Groq`), edit Base URL / Model ID as needed, paste your key, tap **Save Key** (stored in Android Keystore), and tap **Test API**.
-3. Tap the **Hero Voice Button** on **Skydive Home** (or the floating pill Mic button over any app) to start hands-free voice control. Switch quickly between **`Local Vosk`** (default offline streaming; one-time ~40 MB download) and **`API Voice`** (`CLOUD_STT_API` using your saved Gemini Keystore key) right on **Skydive Home**, or pick **`Android STT`** fallback and tune live VAD sensitivity inside **Developer Diagnostics**.
-4. *(Optional)* To start/stop listening without reopening the dashboard, grant microphone permission and enable **Skydive Mobile Use** accessibility, then tap the **Add Quick Settings Tile** button in **Developer Diagnostics → System & Permissions** (Android 13+, or add the **Drago Ascends** tile from Control Center / Quick Settings → **Edit**). It uses the selected voice engine, shows a startup state during Local Vosk's one-time ~40 MB model download, and requires a saved Gemini key for API Voice. See [Quick Settings voice tile](docs/quick-settings-voice-tile.md).
+1. Open **Drago Ascends** and expand **Developer Diagnostics** to enable **Drago Ascends** in Accessibility Settings and grant **RECORD_AUDIO** (and **POST_NOTIFICATIONS** if using MediaProjection capture).
+2. *(Optional)* To use a Cloud API provider instead of Local Ollama, tap the **`Local`** chip on **Drago Ascends Home** (or open **Developer Diagnostics → Brain Provider**), select a preset (`Gemini`, `Adaption`, `OpenRouter`, `OpenAI`, `Groq`), edit Base URL / Model ID as needed, paste your key, tap **Save Key** (stored in Android Keystore), and tap **Test API**.
+3. Tap the **Hero Voice Button** on **Drago Ascends Home** (or the floating pill Mic button over any app) to start hands-free voice control. Switch quickly between **`Local Vosk`** (default offline streaming; one-time ~40 MB download) and **`API Voice`** (`CLOUD_STT_API` using your saved Gemini Keystore key) right on **Drago Ascends Home**, or pick **`Android STT`** fallback and tune live VAD sensitivity inside **Developer Diagnostics**.
+4. *(Optional)* To start/stop listening without reopening the dashboard, grant microphone permission and enable **Drago Ascends** accessibility, then tap the **Add Quick Settings Tile** button in **Developer Diagnostics → System & Permissions** (Android 13+, or add the **Drago Ascends** tile from Control Center / Quick Settings → **Edit**). It uses the selected voice engine, shows a startup state during Local Vosk's one-time ~40 MB model download, and requires a saved Gemini key for API Voice. See [Quick Settings voice tile](docs/quick-settings-voice-tile.md).
 
 ---
 

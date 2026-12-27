@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.SkydiveMobileUse" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.DragoAscends" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#FF080A0F</item>
         <item name="android:colorBackground">#FF080A0F</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

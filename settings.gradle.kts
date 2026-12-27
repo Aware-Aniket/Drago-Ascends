@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SkydiveMobileUse"
+rootProject.name = "DragoAscends"
 include(":app")

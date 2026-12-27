@@ -24,10 +24,10 @@ Execute these steps whenever asked to verify a completed implementation phase:
    - `adb install -r --user <id> app/build/outputs/apk/debug/app-debug.apk`
 
 5. Verify runtime process health & memory:
-   - Launch main activity: `adb shell am start --user <id> -n com.skydive.mobileuse/.MainActivity`
+   - Launch main activity: `adb shell am start --user <id> -n com.drago.ascends/.MainActivity`
    - Capture filtered crash and diagnostic logs:
      `adb logcat -d -s MobileUse:D AccessibilityCore:D MediaProj:D LocalServerBrain:D LiteRtBrain:D GeminiLive:D SafetyGate:D AndroidRuntime:E`
    - Capture RSS memory snapshot if process is running:
-     `adb shell dumpsys meminfo com.skydive.mobileuse`
+     `adb shell dumpsys meminfo com.drago.ascends`
 
 6. Report unit test pass/fail counts, APK build status, target user ID, and the exact manual test checklist for the developer to verify on-device.

@@ -1,4 +1,4 @@
-# Launches local Ollama server for Skydive-Android and forwards port 11434 over USB ADB
+# Launches local Ollama server for Drago Ascends and forwards port 11434 over USB ADB
 $env:OLLAMA_MODELS = "G:\OllamaModels"
 $env:OLLAMA_FLASH_ATTENTION = "1"
 $env:OLLAMA_KV_CACHE_TYPE = "q8_0"
