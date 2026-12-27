@@ -1,11 +1,9 @@
 package com.drago.ascends.service
 
-import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.drago.ascends.audio.ContinuousEngineMode
 import com.drago.ascends.audio.VoicePhase
@@ -29,11 +27,7 @@ class QuickSettingsVoiceEntryActivity : ComponentActivity() {
         startRequested = true
 
         try {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, QuickSettingsVoiceService::class.java)
-                    .setAction(QuickSettingsVoiceService.ACTION_START),
-            )
+            QuickSettingsVoiceService.startFromVisibleActivity(this)
         } catch (e: Exception) {
             Log.e(TAG, "Unable to start Quick Settings voice session", e)
             Toast.makeText(this, "Drago Ascends could not start listening.", Toast.LENGTH_LONG).show()

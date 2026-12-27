@@ -32,9 +32,11 @@ object PromptSanitizer {
         RegexOption.IGNORE_CASE,
     )
 
+    internal fun removeControlCharacters(text: String): String = CONTROL_AND_BIDI_REGEX.replace(text) { "" }
+
     fun sanitizeUiText(rawText: String, maxChars: Int = MAX_PAYLOAD_CHARS): String {
         if (rawText.isEmpty()) return ""
-        var cleaned = CONTROL_AND_BIDI_REGEX.replace(rawText) { "" }
+        var cleaned = CredentialRedactor.redact(removeControlCharacters(rawText))
         cleaned = BOUNDARY_TAG_REGEX.replace(cleaned) { match ->
             val v = match.value
             if (v.contains('/')) {

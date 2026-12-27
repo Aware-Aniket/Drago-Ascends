@@ -26,7 +26,11 @@ data class BrainSessionConfig(
     val sparseNodeThreshold: Int = 4,
     // Transient in-memory credential passed only to CloudOpenAiBrain; never logged or serialized.
     val apiKey: String? = null,
-)
+) {
+    // Kotlin's generated data-class string would otherwise expose the credential and prompt.
+    override fun toString(): String =
+        "BrainSessionConfig(visionModeEnabled=$visionModeEnabled, thinkEnabled=$thinkEnabled, hasApiKey=${!apiKey.isNullOrBlank()})"
+}
 
 enum class BrainState {
     IDLE,

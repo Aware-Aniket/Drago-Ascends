@@ -101,7 +101,7 @@ object AppLaunchResolver {
     fun findLaunchablePackage(context: Context, appName: String): String? {
         val installed = listLaunchableApps(context)
         val resolved = resolvePackage(appName, installed)
-        Log.d(TAG, "AppLaunchResolver query=\"$appName\" installed=${installed.size} -> ${resolved ?: "NOT_FOUND"}")
+        Log.d(TAG, "AppLaunchResolver matched=${resolved != null}")
         return resolved
     }
 

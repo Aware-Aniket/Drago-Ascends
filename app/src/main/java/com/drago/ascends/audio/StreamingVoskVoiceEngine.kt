@@ -322,6 +322,10 @@ class StreamingVoskVoiceEngine(
                                 "CLOUD_VAD discarded short utterance speechMs=${ev.speechMs} minMs=${ev.minSpeechMs} peak=${"%.1f".format(ev.peakRms)}",
                             )
                         }
+                        is EnergyVadSegmenter.VadEvent.StationaryNoise -> {
+                            voskHeardAnySpeechThisUtterance = false
+                            Log.d(TAG, "CLOUD_VAD calibrated steady background noise")
+                        }
                         is EnergyVadSegmenter.VadEvent.UtteranceEmitted -> Log.d(
                             TAG,
                             "CLOUD_VAD emitted utterance pcmBytes=${ev.pcmBytes} durationMs=${ev.durationMs} speechMs=${ev.speechMs} peak=${"%.1f".format(ev.peakRms)}",
@@ -446,7 +450,16 @@ class StreamingVoskVoiceEngine(
                     }
 
                     val seg = vadSegmenter ?: continue
-                    val utterancePcm = seg.processChunk(pcmBuffer, bytesRead)
+                    // Keep one additional recognition frame only if the optional speech
+                    // gate is waiting for words. Stop handling always runs before VAD.
+                    val waitingForWords = guardRecognizer != null &&
+                        voskSpeechGateEnabled && !voskHeardAnySpeechThisUtterance
+                    val utterancePcm = seg.processChunk(
+                        pcmBuffer,
+                        bytesRead,
+                        extraSilenceMs = if (waitingForWords) READ_CHUNK_MS else 0L,
+                        hasSpeechEvidence = voskHeardAnySpeechThisUtterance,
+                    )
                     val chunkRms = seg.lastChunkRms
                     if (chunkRms > windowPeakRms) {
                         windowPeakRms = chunkRms
@@ -493,7 +506,7 @@ class StreamingVoskVoiceEngine(
                         continue
                     }
                     if (text.isNotEmpty()) {
-                        Log.d(TAG, "Vosk final (stream kept open): \"$text\"")
+                        Log.d(TAG, "Vosk result received, stream kept open")
                         onFinalTranscript(text)
                     }
                 } else {
@@ -649,6 +662,7 @@ class StreamingVoskVoiceEngine(
         const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         const val AUDIO_ENCODING = AudioFormat.ENCODING_PCM_16BIT
         const val READ_CHUNK_BYTES = 3200 // 100 ms of 16 kHz mono 16-bit PCM
+        private const val READ_CHUNK_MS = READ_CHUNK_BYTES * 1000L / (SAMPLE_RATE_HZ * 2)
         private const val VAD_LOG_INTERVAL_MS = 1000L
         private const val JOIN_TIMEOUT_MS = 2500L
 

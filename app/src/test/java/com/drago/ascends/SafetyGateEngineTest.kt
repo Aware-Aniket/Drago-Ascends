@@ -10,10 +10,18 @@ import com.drago.ascends.core.model.UiNodeSnapshot
 import com.drago.ascends.safety.SafetyContext
 import com.drago.ascends.safety.SafetyGateEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SafetyGateEngineTest {
+    @Test fun modelCannotOperateItsOwnControls() {
+        val home = ScreenObservation(0L, packageName = "com.drago.ascends")
+        val context = SafetyContext(observation = home)
+        val verdict = SafetyGateEngine.evaluate(AgentAction.TapNode(1, "Open Clock"), context)
+        assertTrue(verdict is SafetyDecision.Block && verdict.ruleId == SafetyGateEngine.RULE_DASHBOARD)
+        assertTrue(SafetyGateEngine.evaluate(AgentAction.OpenApp("Clock"), context) is SafetyDecision.Allow)
+    }
 
     private fun obs(
         pkg: String = "com.android.settings",
@@ -30,6 +38,69 @@ class SafetyGateEngineTest {
         isContentSecureOrHidden = secure,
         nodes = nodes,
     )
+
+    @Test
+    fun protectsSecurityCentersOnForegroundLaunchAndScreenSharing() {
+        listOf(
+            "com.oplus.securitycenter", "com.coloros.safecenter", "com.oplus.safecenter",
+            "com.coloros.phonemanager", "com.oplus.phonemanager", "com.other.SafeCenter",
+            "com.other.PhoneManager",
+        ).forEach { pkg ->
+            val screen = obs(pkg = pkg)
+            val context = SafetyContext(observation = screen)
+            assertFalse(pkg, SafetyGateEngine.canShareScreen(screen))
+            assertFalse(pkg, SafetyGateEngine.canAutoResetStuckTouch(context))
+            assertTrue(pkg, SafetyGateEngine.evaluate(AgentAction.TapNode(1), context) is SafetyDecision.Block)
+            val launch = SafetyGateEngine.evaluate(
+                AgentAction.OpenApp("Utility"),
+                SafetyContext(observation = obs(), resolvedTargetPackage = pkg),
+            )
+            assertTrue(pkg, launch is SafetyDecision.Block)
+        }
+        assertFalse(SafetyGateEngine.canAutoResetStuckTouch(SafetyContext()))
+    }
+
+    @Test
+    fun requiresConfirmationForCrossAppProviderSecretsAndWithholdsScreen() {
+        val context = SafetyContext(observation = obs(pkg = "com.example.notes"), previousPackageName = "com.example.source")
+        listOf("sk-sample", "AQ.sample.test", "AIzaFakeCredential", "gsk_FakeCredential", "Bearer token").forEach { secret ->
+            val action = AgentAction.TypeText(secret)
+            val decision = SafetyGateEngine.evaluate(action, context) as SafetyDecision.RequireConfirmation
+            assertEquals(RiskLevel.HIGH, decision.riskLevel)
+            assertTrue(decision.reason.contains(SafetyGateEngine.RULE_CROSS_APP_EXFIL))
+            assertFalse(decision.summary.contains(secret))
+            assertFalse(SafetyGateEngine.canShareScreen(obs(nodes = listOf(UiNodeSnapshot(1, text = secret)))))
+        }
+    }
+
+    @Test
+    fun rejectsStationarySwipesAndUsesOneCoordinateSpaceForPixelTaps() {
+        val screen = obs(nodes = listOf(
+            UiNodeSnapshot(1, text = "Delete", boundsLeft = 460, boundsTop = 430, boundsRight = 540, boundsBottom = 560),
+        ))
+        val context = SafetyContext(observation = screen)
+        val still = AgentAction.Swipe(500f, 500f, 501f, 501f, normalized = true)
+        assertTrue(SafetyGateEngine.evaluate(still, context) is SafetyDecision.Block)
+        val tap = AgentAction.TapXY(610f, 1356f, normalized = false)
+        assertEquals(500f to 500f, SafetyGateEngine.toNormalizedPoint(tap, screen))
+        val decision = SafetyGateEngine.evaluate(tap, context) as SafetyDecision.RequireConfirmation
+        assertEquals(RiskLevel.HIGH, decision.riskLevel)
+        assertTrue(SafetyGateEngine.evaluate(tap, SafetyContext()) is SafetyDecision.Block)
+    }
+
+    @Test
+    fun modelSuppliedLabelsCannotValidateUnknownTargetsAndResourceIdsAreInspected() {
+        val context = SafetyContext(observation = obs(nodes = listOf(
+            UiNodeSnapshot(1, viewIdResourceName = "com.example:id/button_delete_account"),
+            UiNodeSnapshot(2),
+        )))
+        val delete = SafetyGateEngine.evaluate(AgentAction.TapNode(1, "Continue"), context)
+        assertEquals(RiskLevel.HIGH, (delete as SafetyDecision.RequireConfirmation).riskLevel)
+        assertFalse(delete.summary.contains("Continue"))
+        assertTrue(delete.reason.contains("delete"))
+        val unlabeled = SafetyGateEngine.evaluate(AgentAction.TapNode(2, "Continue"), context)
+        assertTrue(unlabeled is SafetyDecision.RequireConfirmation)
+    }
 
     @Test
     fun hardBlocksFlagSecureButAllowsEscapeHatches() {
@@ -212,6 +283,7 @@ class SafetyGateEngineTest {
     fun requiresConfirmationForHighRiskKeywordsWithWordBoundaries() {
         val keywords = mapOf(
             "Pay ₹500" to RiskLevel.HIGH,
+            "P\u200Bay ₹500" to RiskLevel.HIGH,
             "Transfer funds" to RiskLevel.HIGH,
             "Delete account" to RiskLevel.HIGH,
             "Uninstall app" to RiskLevel.HIGH,
@@ -382,6 +454,8 @@ class SafetyGateEngineTest {
         val blank = SafetyGateEngine.evaluate(AgentAction.TapSom(markId = 3), ctx)
         assertTrue(blank is SafetyDecision.RequireConfirmation)
         assertEquals(RiskLevel.MEDIUM, (blank as SafetyDecision.RequireConfirmation).riskLevel)
+        val guessed = SafetyGateEngine.evaluate(AgentAction.TapSom(markId = 3, label = "Continue"), ctx)
+        assertTrue(guessed is SafetyDecision.RequireConfirmation)
 
         // Safe non-risky OCR text -> Allow.
         val safe = SafetyGateEngine.evaluate(AgentAction.TapSom(markId = 1, label = "Continue"), ctx)

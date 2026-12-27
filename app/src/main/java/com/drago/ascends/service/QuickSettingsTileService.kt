@@ -1,6 +1,8 @@
 package com.drago.ascends.service
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Intent
@@ -28,10 +30,8 @@ class QuickSettingsTileService : TileService() {
     override fun onClick() {
         super.onClick()
         if (QuickSettingsVoiceService.isSessionActive()) {
-            startService(
-                Intent(this, QuickSettingsVoiceService::class.java)
-                    .setAction(QuickSettingsVoiceService.ACTION_STOP),
-            )
+            AgentRuntimeHolder.peek()?.stopTask("Quick Settings tile stopped")
+            stopService(Intent(this, QuickSettingsVoiceService::class.java))
         } else if (hasRequiredSetup()) {
             launchVoiceEntryActivity()
         } else if (hasAudioPermission() && isAccessibilityServiceEnabled() && !isAccessibilityServiceBound()) {
@@ -42,15 +42,19 @@ class QuickSettingsTileService : TileService() {
         renderTile()
     }
 
-    private fun launchVoiceEntryActivity() {
+    private fun launchVoiceEntryActivity() =
+        openFromTile(Intent(this, QuickSettingsVoiceEntryActivity::class.java), 1)
+
+    // The PendingIntent overload does not exist on Android 12 and 13.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun openFromTile(intent: Intent, requestCode: Int) {
         try {
-            val intent = Intent(this, QuickSettingsVoiceEntryActivity::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val pendingIntent = android.app.PendingIntent.getActivity(
+                val pendingIntent = PendingIntent.getActivity(
                     this,
-                    1,
+                    requestCode,
                     intent,
-                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
                 startActivityAndCollapse(pendingIntent)
             } else {
@@ -134,21 +138,10 @@ class QuickSettingsTileService : TileService() {
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val pendingIntent = android.app.PendingIntent.getActivity(
-                this,
-                2,
-                intent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
-            )
-            startActivityAndCollapse(pendingIntent)
-        } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
-        }
+        openFromTile(intent, 2)
         Toast.makeText(
             this,
-            "Drago Ascends Accessibility isn't connected — toggle it OFF → ON in Settings.",
+            "Accessibility disconnected. Check access or try the safety demo.",
             Toast.LENGTH_LONG,
         ).show()
     }
@@ -157,18 +150,7 @@ class QuickSettingsTileService : TileService() {
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val pendingIntent = android.app.PendingIntent.getActivity(
-                this,
-                0,
-                intent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
-            )
-            startActivityAndCollapse(pendingIntent)
-        } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
-        }
+        openFromTile(intent, 0)
         Toast.makeText(this, "Grant microphone permission and enable Drago Ascends Accessibility.", Toast.LENGTH_LONG)
             .show()
     }

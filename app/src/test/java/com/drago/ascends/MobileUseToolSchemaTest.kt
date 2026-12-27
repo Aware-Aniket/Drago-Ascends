@@ -18,6 +18,19 @@ import org.junit.Test
 class MobileUseToolSchemaTest {
 
     @Test
+    fun rejectsNonFiniteCoordinatesAndMalformedExplicitTargets() {
+        listOf("NaN", "-Infinity", "Infinity", "1e100").forEach { x ->
+            val args = buildJsonObject { put("x", x); put("y", 40) }
+            assertTrue(MobileUseToolSchema.parseToolCall("tap_xy", args) is ToolParseResult.Invalid)
+        }
+        listOf("NaN", "-1", "2.5", "2147483648", "invalid").forEach { id ->
+            val args = buildJsonObject { put("node_id", id); put("text", "Hi") }
+            assertTrue(MobileUseToolSchema.parseToolCall("tap_node", args) is ToolParseResult.Invalid)
+            assertTrue(MobileUseToolSchema.parseToolCall("type_text", args) is ToolParseResult.Invalid)
+        }
+    }
+
+    @Test
     fun buildsAllNineValidFunctionToolSchemas() {
         val tools = MobileUseToolSchema.buildToolsJson()
         assertEquals(9, tools.size)

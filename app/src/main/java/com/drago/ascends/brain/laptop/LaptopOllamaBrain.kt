@@ -8,8 +8,11 @@ import com.drago.ascends.brain.BrainSessionConfig
 import com.drago.ascends.brain.BrainState
 import com.drago.ascends.core.model.ScreenObservation
 import com.drago.ascends.core.model.ServerConfig
+import com.drago.ascends.core.network.ModelEndpoint
 import com.drago.ascends.perception.TreeRichnessScorer
+import com.drago.ascends.safety.CredentialRedactor
 import com.drago.ascends.safety.PromptSanitizer
+import com.drago.ascends.safety.SafetyGateEngine
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -35,13 +38,11 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -87,7 +88,7 @@ class LaptopOllamaBrain(
 
     override suspend fun startSession(config: BrainSessionConfig) {
         turnMutex.withLock {
-            activeConfig = config
+            activeConfig = config.copy(apiKey = null)
             sessionId = UUID.randomUUID().toString().take(8)
             sessionActive = true
             hasReceivedObservation = false
@@ -96,7 +97,7 @@ class LaptopOllamaBrain(
 
             val effectiveModel = config.modelId?.takeIf { it.isNotBlank() } ?: ServerConfig.DEFAULT_MODEL_ID
             logger(
-                "startSession id=$sessionId model=$effectiveModel think=${config.thinkEnabled} vision=${config.visionModeEnabled}",
+                "startSession id=$sessionId think=${config.thinkEnabled} vision=${config.visionModeEnabled}",
             )
             _events.emit(
                 BrainEvent.SessionStarted(
@@ -150,6 +151,7 @@ class LaptopOllamaBrain(
         activeCall = null
         turnMutex.withLock {
             sessionActive = false
+            activeConfig = BrainSessionConfig()
             hasReceivedObservation = false
             latestUserGoal = null
             history.clear()
@@ -220,7 +222,7 @@ class LaptopOllamaBrain(
         )
 
         logger(
-            "POST $chatUrl model=$modelId think=${config.thinkEnabled} image=$attachImage nodes=${observation?.nodes?.size ?: 0}",
+            "Ollama request think=${config.thinkEnabled} image=$attachImage nodes=${observation?.nodes?.size ?: 0}",
         )
 
         val request = Request.Builder()
@@ -261,8 +263,7 @@ class LaptopOllamaBrain(
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    val errorBody = response.body?.string().orEmpty().take(300)
-                    val msg = "Ollama HTTP ${response.code}: ${errorBody.ifBlank { response.message }}"
+                    val msg = "Ollama HTTP ${response.code}. Check the server address and installed model."
                     logger(msg)
                     _events.emit(BrainEvent.Error(msg, recoverable = true))
                     return
@@ -273,6 +274,7 @@ class LaptopOllamaBrain(
                     return
                 }
 
+                var complete = false
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line() ?: break
                     val trimmedLine = line.trim()
@@ -280,21 +282,15 @@ class LaptopOllamaBrain(
 
                     val chunk = try {
                         json.parseToJsonElement(trimmedLine).jsonObject
-                    } catch (e: Exception) {
-                        logger("Malformed NDJSON line skipped: ${trimmedLine.take(120)}")
-                        _events.emit(
-                            BrainEvent.Error(
-                                message = "Malformed NDJSON chunk from Ollama: ${e.message ?: "parse error"}",
-                                recoverable = true,
-                            ),
-                        )
-                        continue
+                    } catch (_: Exception) {
+                        _events.emit(BrainEvent.Error("Malformed response from Ollama.", recoverable = true))
+                        return
                     }
 
                     // Handle inline Ollama error JSON object.
                     val errorText = (chunk["error"] as? JsonPrimitive)?.contentOrNull
                     if (!errorText.isNullOrBlank()) {
-                        _events.emit(BrainEvent.Error("Ollama error: $errorText", recoverable = true))
+                        _events.emit(BrainEvent.Error("Ollama error: ${CredentialRedactor.redact(errorText).take(240)}", recoverable = true))
                         return
                     }
 
@@ -323,11 +319,16 @@ class LaptopOllamaBrain(
 
                     val isDone = (chunk["done"] as? JsonPrimitive)?.booleanOrNull == true
                     if (isDone) {
+                        complete = true
                         promptEvalCount = (chunk["prompt_eval_count"] as? JsonPrimitive)?.intOrNull ?: promptEvalCount
                         evalCount = (chunk["eval_count"] as? JsonPrimitive)?.intOrNull ?: evalCount
                         evalDurationNs = (chunk["eval_duration"] as? JsonPrimitive)?.longOrNull ?: evalDurationNs
                         break
                     }
+                }
+                if (!complete) {
+                    _events.emit(BrainEvent.Error("Ollama ended the response early. Please try again."))
+                    return
                 }
             }
 
@@ -358,8 +359,8 @@ class LaptopOllamaBrain(
                 "Telemetry ttft=${telemetry.ttftMs}ms total=${telemetry.totalMs}ms tok/s=${"%.1f".format(telemetry.evalTokPerSec)} promptTok=$promptEvalCount evalTok=$evalCount img=$usedImage think=$thinkEnabled",
             )
             _events.emit(telemetry)
-        } catch (_: CancellationException) {
-            logger("Ollama stream cancelled")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ConnectException) {
             val hint = if (chatUrl.host == "127.0.0.1" || chatUrl.host == "localhost") {
                 " Run `adb reverse tcp:${chatUrl.port} tcp:${chatUrl.port}` and check Ollama."
@@ -401,7 +402,7 @@ class LaptopOllamaBrain(
                         history += ChatMessageRecord(role = "assistant", content = "[Called tool: ${parsed.toolName}]")
                         trimHistory()
                     }
-                    logger("Proposed action: ${parsed.action}")
+                    logger("Proposed tool: ${parsed.toolName}")
                     _events.emit(
                         BrainEvent.ActionProposed(
                             action = parsed.action,
@@ -411,8 +412,8 @@ class LaptopOllamaBrain(
                     )
                 }
                 is ToolParseResult.Invalid -> {
-                    logger("Malformed tool call: ${parsed.reason} snippet=${parsed.rawSnippet}")
-                    _events.emit(BrainEvent.Error(parsed.reason, recoverable = true))
+                    logger("Malformed tool call")
+                    _events.emit(BrainEvent.Error(CredentialRedactor.redact(parsed.reason), recoverable = true))
                 }
             }
             return
@@ -421,7 +422,7 @@ class LaptopOllamaBrain(
         // Defensive secondary parse if the model emitted raw JSON inside `message.content`.
         when (val fallback = MobileUseToolSchema.parseContentFallbackToolCall(content)) {
             is ToolParseResult.Parsed -> {
-                logger("Parsed tool call via content JSON fallback: ${fallback.action}")
+                logger("Parsed tool call via content JSON fallback: ${fallback.toolName}")
                 _events.emit(
                     BrainEvent.ActionProposed(
                         action = fallback.action,
@@ -431,8 +432,8 @@ class LaptopOllamaBrain(
                 )
             }
             is ToolParseResult.Invalid -> {
-                logger("Fallback tool JSON invalid: ${fallback.reason}")
-                _events.emit(BrainEvent.Error(fallback.reason, recoverable = true))
+                logger("Fallback tool JSON invalid")
+                _events.emit(BrainEvent.Error(CredentialRedactor.redact(fallback.reason), recoverable = true))
             }
             null -> {
                 logger("No tool call returned by model")
@@ -516,47 +517,22 @@ class LaptopOllamaBrain(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .callTimeout(120, TimeUnit.SECONDS)
             .build()
 
-        fun buildChatUrl(rawBaseUrl: String): Result<HttpUrl> {
-            val trimmed = rawBaseUrl.trim()
-            if (trimmed.isEmpty()) {
-                return Result.failure(IllegalArgumentException("Base URL cannot be empty."))
-            }
-            val parsed = trimmed.toHttpUrlOrNull()
-                ?: return Result.failure(
-                    IllegalArgumentException("Enter a valid http:// or https:// URL (e.g., http://127.0.0.1:11434)."),
-                )
-            val segments = parsed.pathSegments.toMutableList()
-            while (segments.isNotEmpty() && segments.last().isEmpty()) {
-                segments.removeAt(segments.lastIndex)
-            }
-            if (segments.isNotEmpty() && segments.last().equals("v1", ignoreCase = true)) {
-                segments.removeAt(segments.lastIndex)
-            }
-            val builder = parsed.newBuilder()
-                .encodedPath("/")
-                .query(null)
-                .fragment(null)
-            for (segment in segments) {
-                builder.addPathSegment(segment)
-            }
-            builder.addPathSegment("api")
-            builder.addPathSegment("chat")
-            return Result.success(builder.build())
-        }
+        fun buildChatUrl(rawBaseUrl: String): Result<HttpUrl> = ModelEndpoint.ollama(rawBaseUrl, "chat")
 
         fun shouldAttachScreenshot(
             observation: ScreenObservation,
             visionModeEnabled: Boolean,
             sparseNodeThreshold: Int = TreeRichnessScorer.DEFAULT_RICH_CLICKABLE_MIN,
         ): Boolean {
-            if (observation.isContentSecureOrHidden) return false
-            val base64 = observation.screenshot?.base64Payload?.takeIf { it.isNotBlank() } ?: return false
+            if (observation.screenshot?.base64Payload.isNullOrBlank()) return false
+            if (!SafetyGateEngine.canShareScreen(observation)) return false
             return visionModeEnabled ||
                 observation.perceptionLevel == TreeRichnessScorer.LEVEL_1_VISUAL_SOM ||
                 TreeRichnessScorer.treeRichnessScore(observation, sparseNodeThreshold) == TreeRichnessScorer.LEVEL_1_VISUAL_SOM
@@ -580,11 +556,20 @@ class LaptopOllamaBrain(
         ): String = buildString {
             val goal = userText?.trim()
             if (!goal.isNullOrEmpty()) {
-                append("User goal: ").append(goal)
+                append("User goal: ").append(CredentialRedactor.redact(goal))
             } else {
                 append("Determine the single next best UI action for the current screen.")
             }
             if (observation != null) {
+                if (observation.packageName == SafetyGateEngine.DASHBOARD_PACKAGE) {
+                    append("\n\nThe assistant dashboard is in front. Its controls are private and unavailable. ")
+                    append("Use open_app with the requested app name to leave the dashboard, or press_global for system navigation.")
+                    return@buildString
+                }
+                if (!SafetyGateEngine.canShareScreen(observation)) {
+                    append("\n\nScreen content withheld for privacy. Do not guess targets. Stop or navigate back.")
+                    return@buildString
+                }
                 val rawTree = UiTreePruner.formatObservationForLog(observation)
                 if (PromptSanitizer.detectSuspiciousInjection(rawTree)) {
                     onInjectionDetected()

@@ -191,7 +191,7 @@ class MobileUseOrchestrator(
             detail = "pos=$queueSize cmd=\"$clean\"",
         )
         overlayBridge.showCaption("Queued (#$queueSize): $clean")
-        logger("Orchestrator queued command #$queueSize: \"$clean\"")
+        logger("Orchestrator queued command #$queueSize")
     }
 
     fun clearQueue(reason: String = "Queue cleared") {
@@ -246,7 +246,7 @@ class MobileUseOrchestrator(
             detail = "model=${config.modelId} pacingMs=${config.pacingMs} maxSteps=${config.maxSteps}",
         )
         recordTrace(eventType = "GOAL_RECEIVED", detail = cleanGoal)
-        logger("Orchestrator startTask id=$sessionId goal=\"$cleanGoal\" maxSteps=${config.maxSteps} pacing=${config.pacingMs}ms queue=$queueCount")
+        logger("Orchestrator startTask id=$sessionId maxSteps=${config.maxSteps} pacing=${config.pacingMs}ms queue=$queueCount")
     }
 
     /**
@@ -263,7 +263,11 @@ class MobileUseOrchestrator(
 
         pendingSteeringGoal = clean
         steeringGeneration += 1L
-        voiceBridge.stopAll("Mid-task steering")
+        if (voiceBridge.isContinuousVoiceActive()) {
+            voiceBridge.stopSpeakingOnly("Mid-task steering")
+        } else {
+            voiceBridge.stopAll("Mid-task steering")
+        }
         overlayBridge.dismissConfirmation("Superseded by mid-task steering (fail-closed)")
         overlayBridge.clearAnnotations()
 
@@ -291,7 +295,7 @@ class MobileUseOrchestrator(
             detail = "goal=\"$clean\" cancelledPacing=$wokenPacing cancelledTurn=$interruptedThinking",
         )
         overlayBridge.showCaption("Steered: $clean")
-        logger("Orchestrator steerTask -> \"$clean\" (cancelledPacing=$wokenPacing, cancelledTurn=$interruptedThinking)")
+        logger("Orchestrator steerTask (cancelledPacing=$wokenPacing, cancelledTurn=$interruptedThinking)")
     }
 
     /**
@@ -362,7 +366,7 @@ class MobileUseOrchestrator(
             if (!completedNormally) return
             nextGoal = pollNextQueuedCommand()
             if (nextGoal != null) {
-                logger("Orchestrator auto-starting queued command: \"$nextGoal\"")
+                logger("Orchestrator auto-starting queued command")
             }
         }
     }
@@ -425,7 +429,9 @@ class MobileUseOrchestrator(
 
                 // 2. THINKING
                 transitionTo(OrchestratorState.THINKING, stepIndex = step)
-                overlayBridge.showCaptionIfAttached("Thinking…")
+                if (obs.packageName != SafetyGateEngine.DASHBOARD_PACKAGE) {
+                    overlayBridge.showCaptionIfAttached("Thinking…")
+                }
                 resetTurnBuffers()
                 val turnSteeringGen = steeringGeneration
                 val turnJob = scope.launch {
@@ -559,6 +565,11 @@ class MobileUseOrchestrator(
                             },
                         )
 
+                        if (execResult.gestureResult is GestureResult.Failure) {
+                            failTask(execResult.gestureResult.reason, config.speakReplies)
+                            return false
+                        }
+
                         if (action is AgentAction.AnnotateScreen) {
                             val reply = VoiceReplyFormatter.formatSpokenReply(turnAssistantText, action)
                             val labelHint = action.annotations.firstOrNull()?.label?.trim()?.takeIf { it.isNotEmpty() }
@@ -591,12 +602,15 @@ class MobileUseOrchestrator(
                             return true
                         }
 
-                        // Single-command GlobalAction guard: finish cleanly in 1 turn (zero extra LLM calls).
-                        if (action is AgentAction.GlobalAction &&
-                            execResult.gestureResult !is GestureResult.Failure &&
-                            isSingleGlobalActionGoal(activeGoal, action.actionType)
-                        ) {
-                            val navDone = formatCompletedGlobalAction(action.actionType)
+                        // For a simple launch, avoid sending the newly opened app's contents to the model.
+                        val navDone = when {
+                            action is AgentAction.OpenApp && execResult.gestureResult is GestureResult.Success &&
+                                isSingleLaunchGoal(activeGoal, action.appName) -> "Opening ${action.appName}"
+                            action is AgentAction.GlobalAction && isSingleGlobalActionGoal(activeGoal, action.actionType) ->
+                                formatCompletedGlobalAction(action.actionType)
+                            else -> null
+                        }
+                        if (navDone != null) {
                             _state.update {
                                 it.copy(
                                     lastActionSummary = navDone,
@@ -839,7 +853,7 @@ class MobileUseOrchestrator(
             scheduleStopSession().join()
         }
         transitionTo(OrchestratorState.IDLE)
-        logger("Orchestrator finished: $reason (preserveAnnotations=$preserveAnnotations)")
+        logger("Orchestrator finished (preserveAnnotations=$preserveAnnotations)")
     }
 
     private fun scheduleStopSession(): Job = synchronized(stopJobLock) {
@@ -882,7 +896,7 @@ class MobileUseOrchestrator(
         spokenOverride: String? = null,
     ) {
         clearCommandQueue("Task error: $message")
-        logger("Orchestrator ERROR: $message")
+        logger("Orchestrator stopped after an error")
         recordTrace(eventType = "ERROR", state = OrchestratorState.ERROR.name, detail = message)
         recordTrace(eventType = "SESSION_END", state = OrchestratorState.ERROR.name, detail = message)
         overlayBridge.clearAnnotations()
@@ -1169,6 +1183,12 @@ class MobileUseOrchestrator(
                 mixLong(if (node.isCheckable) 1L else 0L)
             }
             return hash
+        }
+
+        internal fun isSingleLaunchGoal(goal: String, appName: String): Boolean {
+            val command = NAV_WS_REGEX.replace(goal.trim().trimEnd('.', '!', '?').lowercase(), " ")
+            val name = appName.trim().lowercase()
+            return name.isNotBlank() && (command == "open $name" || command == "launch $name")
         }
 
         fun isSingleGlobalActionGoal(goal: String, actionType: GlobalActionType): Boolean {

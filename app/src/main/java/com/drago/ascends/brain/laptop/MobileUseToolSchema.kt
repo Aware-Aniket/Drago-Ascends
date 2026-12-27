@@ -14,7 +14,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
@@ -117,12 +116,11 @@ object MobileUseToolSchema {
         add(
             toolDef(
                 name = TOOL_TYPE_TEXT,
-                description = "Type text into an editable field (optionally targeting a specific node_id).",
+                description = "Enter text in an editable field. This does not submit the text. If requested, tap a visible submit button on the next turn.",
                 properties = buildJsonObject {
                     put("text", prop("string", "Text to enter."))
                     put("node_id", prop("integer", "Optional editable node [id]."))
                     put("clear_existing", prop("boolean", "Clear existing text before typing."))
-                    put("submit", prop("boolean", "Submit/enter after typing."))
                 },
                 required = listOf("text"),
             ),
@@ -218,7 +216,7 @@ object MobileUseToolSchema {
         return try {
             when (normalizedName) {
                 TOOL_TAP_NODE -> {
-                    val nodeId = args.getIntFlexible("node_id")
+                    val nodeId = args.getIntFlexible("node_id")?.takeIf { it >= 0 }
                         ?: return invalidMissing(normalizedName, "node_id", args)
                     val label = args.getStringFlexible("label")
                     ToolParseResult.Parsed(
@@ -264,7 +262,11 @@ object MobileUseToolSchema {
                 TOOL_TYPE_TEXT -> {
                     val text = args.getStringFlexible("text")
                         ?: return invalidMissing(normalizedName, "text", args)
-                    val nodeId = args.getIntFlexible("node_id")
+                    val nodeId = args.getIntFlexible("node_id")?.takeIf { it >= 0 }
+                    if ("node_id" in args && nodeId == null) {
+                        // Never redirect a malformed explicit target to the currently focused field.
+                        return ToolParseResult.Invalid("Invalid editable node ID.", rawSnippet = null)
+                    }
                     val clearExisting = args.getBooleanFlexible("clear_existing") ?: false
                     val submit = args.getBooleanFlexible("submit") ?: false
                     ToolParseResult.Parsed(
@@ -444,8 +446,8 @@ object MobileUseToolSchema {
     private fun JsonObject.getIntFlexible(key: String): Int? {
         val prim = this[key] as? JsonPrimitive ?: return null
         prim.intOrNull?.let { return it }
-        prim.doubleOrNull?.let { return it.toInt() }
-        return prim.contentOrNull?.trim()?.toDoubleOrNull()?.toInt()
+        val value = prim.contentOrNull?.trim()?.toDoubleOrNull() ?: return null
+        return value.toInt().takeIf { it.toDouble() == value }
     }
 
     private fun JsonObject.getLongFlexible(key: String): Long? {
@@ -457,9 +459,7 @@ object MobileUseToolSchema {
 
     private fun JsonObject.getFloatFlexible(key: String): Float? {
         val prim = this[key] as? JsonPrimitive ?: return null
-        prim.floatOrNull?.let { return it }
-        prim.doubleOrNull?.let { return it.toFloat() }
-        return prim.contentOrNull?.trim()?.toFloatOrNull()
+        return prim.contentOrNull?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() }
     }
 
     private fun JsonObject.getBooleanFlexible(key: String): Boolean? {

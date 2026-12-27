@@ -12,7 +12,6 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -45,7 +44,7 @@ internal data class OllamaModelTag(
 )
 
 /**
- * Lightweight Phase 0 connectivity probe against Ollama's GET /api/tags endpoint.
+ * Lightweight connectivity probe against Ollama's GET /api/tags endpoint.
  * Does NOT perform model inference or call /v1/chat/completions.
  */
 class OllamaHealthClient(
@@ -154,6 +153,7 @@ class OllamaHealthClient(
 
     companion object {
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .writeTimeout(4, TimeUnit.SECONDS)
@@ -164,37 +164,7 @@ class OllamaHealthClient(
          * Normalizes a user-supplied Ollama base URL (with or without trailing `/` or `/v1`)
          * into the corresponding `/api/tags` endpoint URL.
          */
-        fun buildTagsUrl(rawBaseUrl: String): Result<HttpUrl> {
-            val trimmed = rawBaseUrl.trim()
-            if (trimmed.isEmpty()) {
-                return Result.failure(IllegalArgumentException("Base URL cannot be empty."))
-            }
-
-            val parsed = trimmed.toHttpUrlOrNull()
-                ?: return Result.failure(
-                    IllegalArgumentException("Enter a valid http:// or https:// URL (e.g., http://127.0.0.1:11434)."),
-                )
-
-            val segments = parsed.pathSegments.toMutableList()
-            while (segments.isNotEmpty() && segments.last().isEmpty()) {
-                segments.removeAt(segments.lastIndex)
-            }
-            if (segments.isNotEmpty() && segments.last().equals("v1", ignoreCase = true)) {
-                segments.removeAt(segments.lastIndex)
-            }
-
-            val builder = parsed.newBuilder()
-                .encodedPath("/")
-                .query(null)
-                .fragment(null)
-            for (segment in segments) {
-                builder.addPathSegment(segment)
-            }
-            builder.addPathSegment("api")
-            builder.addPathSegment("tags")
-
-            return Result.success(builder.build())
-        }
+        fun buildTagsUrl(rawBaseUrl: String): Result<HttpUrl> = ModelEndpoint.ollama(rawBaseUrl, "tags")
 
         internal fun isTargetModelPresent(models: List<String>, targetModel: String): Boolean {
             if (targetModel.isBlank()) return false

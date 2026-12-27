@@ -34,7 +34,7 @@ class EnergyVadSegmenterTest {
         assertEquals(0.6, EnergyVadSegmenter.DEFAULT_KEEP_SPEAKING_FACTOR, 0.001)
         assertEquals(200L, EnergyVadSegmenter.DEFAULT_MIN_SPEECH_MS)
         assertEquals(200L, EnergyVadSegmenter.DEFAULT_PRE_ROLL_MS)
-        assertEquals(600L, EnergyVadSegmenter.DEFAULT_END_SILENCE_MS)
+        assertEquals(500L, EnergyVadSegmenter.DEFAULT_END_SILENCE_MS)
         assertEquals(12_000L, EnergyVadSegmenter.DEFAULT_MAX_UTTERANCE_MS)
 
         assertEquals(160.0, VadSensitivity.LOW.rmsThreshold, 0.001)
@@ -67,7 +67,7 @@ class EnergyVadSegmenterTest {
             assertFalse(vad.isSpeaking)
         }
 
-        // 100 ms click (< 200 ms minSpeechMs) followed by 600 ms silence -> discarded.
+        // 100 ms click (< 200 ms minSpeechMs) followed by silence -> discarded.
         assertNull(vad.processChunk(click))
         assertTrue(vad.isSpeaking)
         repeat(6) {
@@ -102,14 +102,14 @@ class EnergyVadSegmenterTest {
         assertNull(vad.processChunk(softSyllable))
         assertTrue(vad.isSpeaking)
 
-        // 600 ms trailing silence emits 200 pre-roll + 300 speech + 600 silence = 1100 ms (35200 B).
-        repeat(5) { assertNull(vad.processChunk(silence)) }
+        // 200 ms of pre-roll + 300 ms of speech + 500 ms of silence.
+        repeat(4) { assertNull(vad.processChunk(silence)) }
         val emitted = vad.processChunk(silence)
         assertNotNull(emitted)
-        assertEquals(35_200, emitted!!.size)
+        assertEquals(32_000, emitted!!.size)
         val emittedEvent = events.filterIsInstance<VadEvent.UtteranceEmitted>().single()
         assertEquals(300, emittedEvent.speechMs)
-        assertEquals(1100, emittedEvent.durationMs)
+        assertEquals(1000, emittedEvent.durationMs)
 
         // Live threshold updates: HIGH (350) rejects 250; LOW (160) accepts 180.
         vad.setSpeechRmsThreshold(VadSensitivity.HIGH.rmsThreshold)
@@ -121,6 +121,84 @@ class EnergyVadSegmenterTest {
         vad.setSpeechRmsThreshold(VadSensitivity.LOW.rmsThreshold)
         assertNull(vad.processChunk(makePcmChunk100ms(amplitude = 180)))
         assertTrue(vad.isSpeaking)
+    }
+
+    @Test
+    fun quietRoomPreservesSoftStartAndDoesNotLearnFromSpeech() {
+        val vad = EnergyVadSegmenter()
+        val idle = makePcmChunk100ms(30)
+        val speech = makePcmChunk100ms(185)
+        repeat(4) { assertNull(vad.processChunk(idle)) }
+        val threshold = vad.getSpeechRmsThreshold()
+        assertTrue(threshold in 160.0..184.0)
+        assertNull(vad.processChunk(speech))
+        assertTrue(vad.isSpeaking)
+        // A soft syllable after the attack still counts toward the minimum duration.
+        assertNull(vad.processChunk(makePcmChunk100ms(125)))
+        repeat(4) { assertNull(vad.processChunk(idle)) }
+        val utterance = requireNotNull(vad.processChunk(idle))
+        assertEquals(28_800, utterance.size)
+        assertEquals(threshold, vad.getSpeechRmsThreshold(), 0.001)
+        vad.reset()
+        assertEquals(220.0, vad.getSpeechRmsThreshold(), 0.001)
+        assertEquals(0.0, vad.lastChunkRms, 0.001)
+    }
+
+    @Test
+    fun noisyRoomRejectsSmallRisesAndStillEndsLoudSpeech() {
+        val vad = EnergyVadSegmenter()
+        val noise = makePcmChunk100ms(190)
+        repeat(10) { assertNull(vad.processChunk(noise)) }
+        assertTrue(vad.getSpeechRmsThreshold() > 250)
+        assertNull(vad.processChunk(makePcmChunk100ms(245)))
+        assertFalse(vad.isSpeaking)
+        val gate = vad.getSpeechRmsThreshold()
+        repeat(3) { assertNull(vad.processChunk(makePcmChunk100ms(600))) }
+        assertTrue(vad.isSpeaking)
+        assertEquals(gate, vad.getSpeechRmsThreshold(), 0.001)
+        repeat(4) { assertNull(vad.processChunk(noise)) }
+        assertNotNull(vad.processChunk(noise))
+        assertFalse(vad.isSpeaking)
+        repeat(8) { assertNull(vad.processChunk(makePcmChunk100ms(30))) }
+        assertTrue(vad.getSpeechRmsThreshold() < 220.0)
+    }
+
+    @Test
+    fun steadyFanAtStartupDoesNotEmitUploadsOrSuppressFollowingCommand() {
+        val events = mutableListOf<VadEvent>()
+        val vad = EnergyVadSegmenter(onEvent = { events += it })
+        val fan = makePcmChunk100ms(275)
+        repeat(130) { assertNull(vad.processChunk(fan)) }
+        assertEquals(1, events.filterIsInstance<VadEvent.StationaryNoise>().size)
+        assertFalse(vad.isSpeaking)
+        repeat(3) { assertNull(vad.processChunk(makePcmChunk100ms(700))) }
+        repeat(4) { assertNull(vad.processChunk(fan)) }
+        assertNotNull(vad.processChunk(fan))
+    }
+
+    @Test
+    fun recognizedSpeechIsNotReclassifiedAsSteadyNoise() {
+        val vad = EnergyVadSegmenter()
+        val sustained = makePcmChunk100ms(275)
+        repeat(14) { assertNull(vad.processChunk(sustained, hasSpeechEvidence = true)) }
+        val quiet = makePcmChunk100ms(20)
+        repeat(4) { assertNull(vad.processChunk(quiet)) }
+        assertNotNull(vad.processChunk(quiet))
+    }
+
+    @Test
+    fun extraRecognitionFrameAndPartialPcmReadsPreserveCommandBoundaries() {
+        val vad = EnergyVadSegmenter()
+        val speech = makePcmChunk100ms(500)
+        val quiet = makePcmChunk100ms(0)
+        assertNull(vad.processChunk(speech, length = 1))
+        assertFalse(vad.isSpeaking)
+        repeat(4) { assertNull(vad.processChunk(speech, length = 1_601)) }
+        repeat(5) { assertNull(vad.processChunk(quiet, extraSilenceMs = 100L)) }
+        assertTrue(vad.isSpeaking)
+        val utterance = requireNotNull(vad.processChunk(quiet, extraSilenceMs = 100L))
+        assertEquals(25_600, utterance.size)
+        assertFalse(vad.isSpeaking)
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.drago.ascends.audio
 
+import com.drago.ascends.core.network.ModelEndpoint
+import com.drago.ascends.safety.CredentialRedactor
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.ByteBuffer
@@ -14,13 +16,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -37,16 +40,16 @@ import okio.ByteString
  * Security guarantees:
  * - Sends the API key strictly in the `x-goog-api-key` upgrade header (NEVER in the URL).
  * - Never logs the API key, raw PCM bytes, or base64 payloads.
- * - Scrubs API keys and `AIza...` / `AQ....` tokens from all error strings.
- * - All Regex usage delegates to ICU-safe patterns in [GeminiAudioTranscriber].
+ * - Never returns provider error bodies or follows redirects with a credential header.
  */
 class GeminiLiveTranscriber(
     private val wsUrl: String = DEFAULT_WS_URL,
-    private val httpClient: OkHttpClient = defaultHttpClient(),
+    httpClient: OkHttpClient = defaultHttpClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val utteranceTimeoutMs: Long = DEFAULT_UTTERANCE_TIMEOUT_MS,
     private val base64Encoder: (ByteArray) -> String = { Base64.getEncoder().encodeToString(it) },
 ) {
+    private val httpClient = httpClient.newBuilder().followRedirects(false).build()
     class LiveTranscriptionException(
         message: String,
         val httpCode: Int? = null,
@@ -94,30 +97,20 @@ class GeminiLiveTranscriber(
         modelId: String = DEFAULT_MODEL_ID,
     ): Result<String> = withContext(ioDispatcher) {
         val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
-            return@withContext Result.failure(
-                LiveTranscriptionException(
-                    message = GeminiAudioTranscriber.MISSING_KEY_MESSAGE,
-                    fallbackEligible = false,
-                ),
-            )
+        GeminiAudioTranscriber.keyError(cleanKey)?.let {
+            return@withContext Result.failure(LiveTranscriptionException(it))
         }
         if (pcmBytes.isEmpty()) {
             return@withContext Result.success("")
         }
 
         val cleanModel = normalizeModelId(modelId)
-        val request = try {
-            Request.Builder()
-                .url(wsUrl)
-                .header("x-goog-api-key", cleanKey)
-                .build()
-        } catch (e: Exception) {
-            val msg = GeminiAudioTranscriber.scrubSecret(e.message ?: "Invalid Live STT URL.", cleanKey)
-            return@withContext Result.failure(
-                LiveTranscriptionException(msg, fallbackEligible = true),
-            )
-        }
+        val url = ModelEndpoint.gemini(wsUrl, webSocket = true)
+            ?: return@withContext Result.failure(LiveTranscriptionException("Invalid Gemini Live endpoint."))
+        val request = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", cleanKey)
+            .build()
 
         val resultDeferred = CompletableDeferred<Result<String>>()
         val cancelled = AtomicBoolean(false)
@@ -125,11 +118,14 @@ class GeminiLiveTranscriber(
         val segmentsLock = Any()
         val transcriptSegments = mutableListOf<String>()
 
-        fun assembleTranscript(): String {
+        fun assembleTranscript(): Result<String> {
             val joined = synchronized(segmentsLock) {
                 transcriptSegments.joinToString(" ")
             }
-            return GeminiAudioTranscriber.cleanTranscript(joined)
+            if (joined.contains(cleanKey) || CredentialRedactor.containsSecret(joined)) {
+                return Result.failure(LiveTranscriptionException("Sensitive voice content withheld."))
+            }
+            return Result.success(GeminiAudioTranscriber.cleanTranscript(joined))
         }
 
         fun hasTranscript(): Boolean = synchronized(segmentsLock) {
@@ -196,11 +192,9 @@ class GeminiLiveTranscriber(
             }
 
             if (root.containsKey("error")) {
-                val errObj = root["error"]?.jsonObject
-                val code = errObj?.get("code")?.jsonPrimitive?.intOrNull
-                val status = errObj?.get("status")?.jsonPrimitive?.contentOrNull.orEmpty()
-                val rawMsg = errObj?.get("message")?.jsonPrimitive?.contentOrNull ?: rawText.take(180)
-                val scrubbed = GeminiAudioTranscriber.scrubSecret(rawMsg, cleanKey)
+                val errObj = root["error"] as? JsonObject
+                val code = (errObj?.get("code") as? JsonPrimitive)?.intOrNull
+                val status = (errObj?.get("status") as? JsonPrimitive)?.contentOrNull.orEmpty()
                 val isRateOrAuth = code == 429 || code == 401 || code == 403 ||
                     status.equals("RESOURCE_EXHAUSTED", ignoreCase = true) ||
                     status.equals("UNAUTHENTICATED", ignoreCase = true) ||
@@ -211,7 +205,7 @@ class GeminiLiveTranscriber(
                 finish(
                     Result.failure(
                         LiveTranscriptionException(
-                            message = if (code != null) "Gemini Live STT error ($code): $scrubbed" else "Gemini Live STT error: $scrubbed",
+                            message = if (code != null) "Gemini Live STT error ($code)." else "Gemini Live STT error.",
                             httpCode = code,
                             fallbackEligible = !isRateOrAuth && isUnsupported,
                         ),
@@ -225,24 +219,35 @@ class GeminiLiveTranscriber(
                 sendBufferedAudio(socket)
             }
 
-            val serverContent = root["serverContent"]?.jsonObject ?: return
-            val inputText = serverContent["inputTranscription"]
-                ?.jsonObject
-                ?.get("text")
-                ?.jsonPrimitive
-                ?.contentOrNull
-                ?.trim()
+            val serverContent = root["serverContent"] as? JsonObject ?: return
+            val transcription = serverContent["inputTranscription"] as? JsonObject
+            val inputText = (transcription?.get("text") as? JsonPrimitive)?.contentOrNull?.trim()
             if (!inputText.isNullOrEmpty()) {
                 synchronized(segmentsLock) {
                     transcriptSegments.add(inputText)
                 }
             }
 
-            val generationComplete = serverContent["generationComplete"]?.jsonPrimitive?.booleanOrNull == true
-            val turnComplete = serverContent["turnComplete"]?.jsonPrimitive?.booleanOrNull == true
-            if (generationComplete || turnComplete) {
-                finish(Result.success(assembleTranscript()), socket = socket)
+            val generationComplete = (serverContent["generationComplete"] as? JsonPrimitive)?.booleanOrNull == true
+            val turnComplete = (serverContent["turnComplete"] as? JsonPrimitive)?.booleanOrNull == true
+            if (audioSent.get() && (generationComplete || turnComplete)) {
+                finish(assembleTranscript(), socket = socket)
             }
+        }
+
+        fun handleClosed(code: Int, reason: String) {
+            if (resultDeferred.isCompleted) return
+            val result: Result<String> = when {
+                cancelled.get() -> Result.failure(CancellationException("Live transcription cancelled"))
+                audioSent.get() && code == WS_NORMAL_CLOSE -> assembleTranscript()
+                else -> Result.failure(
+                    LiveTranscriptionException(
+                        "Gemini Live STT closed (code=$code).",
+                        fallbackEligible = !hasTranscript() && isCloseFallbackEligible(code, reason),
+                    ),
+                )
+            }
+            finish(result, socket = null)
         }
 
         val listener = object : WebSocketListener() {
@@ -280,49 +285,11 @@ class GeminiLiveTranscriber(
                 } catch (_: Exception) {
                     // Best-effort close handshake.
                 }
-                if (resultDeferred.isCompleted) return
-                if (cancelled.get()) {
-                    finish(Result.failure(CancellationException("Live transcription cancelled")), socket = null)
-                    return
-                }
-                if (audioSent.get() && (code == WS_NORMAL_CLOSE || hasTranscript())) {
-                    finish(Result.success(assembleTranscript()), socket = null)
-                } else {
-                    val scrubbed = GeminiAudioTranscriber.scrubSecret(reason.take(180), cleanKey).trim()
-                    val fallbackEligible = isCloseFallbackEligible(code, scrubbed)
-                    val msg = if (scrubbed.isNotEmpty()) {
-                        "Gemini Live STT closed (code=$code): $scrubbed"
-                    } else {
-                        "Gemini Live STT closed (code=$code)."
-                    }
-                    finish(
-                        Result.failure(LiveTranscriptionException(msg, fallbackEligible = fallbackEligible)),
-                        socket = null,
-                    )
-                }
+                handleClosed(code, reason)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (resultDeferred.isCompleted) return
-                if (cancelled.get()) {
-                    finish(Result.failure(CancellationException("Live transcription cancelled")), socket = null)
-                    return
-                }
-                if (audioSent.get() && (code == WS_NORMAL_CLOSE || hasTranscript())) {
-                    finish(Result.success(assembleTranscript()), socket = null)
-                } else {
-                    val scrubbed = GeminiAudioTranscriber.scrubSecret(reason.take(180), cleanKey).trim()
-                    val fallbackEligible = isCloseFallbackEligible(code, scrubbed)
-                    val msg = if (scrubbed.isNotEmpty()) {
-                        "Gemini Live STT closed (code=$code): $scrubbed"
-                    } else {
-                        "Gemini Live STT closed (code=$code)."
-                    }
-                    finish(
-                        Result.failure(LiveTranscriptionException(msg, fallbackEligible = fallbackEligible)),
-                        socket = null,
-                    )
-                }
+                handleClosed(code, reason)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -332,8 +299,7 @@ class GeminiLiveTranscriber(
                     return
                 }
                 val httpCode = response?.code
-                val rawBody = runCatching { response?.body?.string()?.take(180) }.getOrNull().orEmpty()
-                val errText = mapFailure(httpCode, rawBody, t, cleanKey, audioSent.get())
+                val errText = mapFailure(httpCode, t, audioSent.get())
                 val fallbackEligible = when (httpCode) {
                     429, 401, 403 -> false
                     404, 400, 501 -> true
@@ -368,16 +334,8 @@ class GeminiLiveTranscriber(
             } else {
                 cancelled.set(true)
                 socket.cancel()
-                if (hasTranscript()) {
-                    Result.success(assembleTranscript())
-                } else {
-                    Result.failure(
-                        LiveTranscriptionException(
-                            message = "Gemini Live STT timed out.",
-                            fallbackEligible = false,
-                        ),
-                    )
-                }
+                // A partial transcript is not a complete device command.
+                Result.failure(LiveTranscriptionException("Gemini Live STT timed out."))
             }
         } catch (ce: CancellationException) {
             cancelled.set(true)
@@ -395,12 +353,9 @@ class GeminiLiveTranscriber(
 
     private fun mapFailure(
         httpCode: Int?,
-        rawBody: String,
         t: Throwable,
-        apiKey: String,
         audioWasSent: Boolean,
     ): String {
-        val snippet = GeminiAudioTranscriber.scrubSecret(rawBody, apiKey).trim()
         return when (httpCode) {
             401, 403 -> "Invalid or unauthorized Gemini API key (HTTP $httpCode)."
             404 -> "Gemini Live STT model unavailable (HTTP 404)."
@@ -409,19 +364,15 @@ class GeminiLiveTranscriber(
             null -> when {
                 t is UnknownHostException -> "Offline — check internet connection or switch to Local Vosk."
                 t is SocketTimeoutException -> "Gemini Live STT timed out."
-                audioWasSent -> GeminiAudioTranscriber.scrubSecret(t.message ?: "Live STT stream interrupted.", apiKey)
-                else -> GeminiAudioTranscriber.scrubSecret(t.message ?: "Live STT connection failed.", apiKey)
+                audioWasSent -> "Live STT stream interrupted."
+                else -> "Live STT connection failed."
             }
-            else -> if (snippet.isNotEmpty()) {
-                "Gemini Live STT HTTP $httpCode: $snippet"
-            } else {
-                "Gemini Live STT HTTP $httpCode"
-            }
+            else -> "Gemini Live STT HTTP $httpCode"
         }
     }
 
-    private fun isCloseFallbackEligible(code: Int, scrubbedReason: String): Boolean {
-        val lower = scrubbedReason.lowercase()
+    private fun isCloseFallbackEligible(code: Int, reason: String): Boolean {
+        val lower = reason.lowercase()
         val isRateOrAuth = lower.contains("429") ||
             lower.contains("quota") ||
             lower.contains("resource_exhausted") ||

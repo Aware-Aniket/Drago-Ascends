@@ -110,7 +110,8 @@ class GeminiAudioTranscriberTest {
             val msg500 = err500.exceptionOrNull()?.message.orEmpty()
             assertFalse("Key must be scrubbed from error message", msg500.contains(fakeKey))
             assertFalse("AQ token must be scrubbed from error message", msg500.contains("AQ.SecretToken999"))
-            assertTrue(msg500.contains("[REDACTED_KEY]"))
+            assertTrue(msg500.contains("500"))
+            assertFalse(msg500.contains("Echo"))
 
             server.enqueue(
                 MockResponse()
@@ -121,6 +122,27 @@ class GeminiAudioTranscriberTest {
             assertEquals("", emptyRes.getOrNull())
         } finally {
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun refusesUntrustedEndpointsUnsafeHeadersAndRedirectsWithoutSendingAnotherRequest() = runBlocking {
+        val wav = PcmWavEncoder.encode(ByteArray(640))
+        val model = GeminiAudioTranscriber.DEFAULT_MODEL_ID
+        listOf("https://other.example", "http://generativelanguage.googleapis.com", "http://localhost/?key=secret").forEach {
+            assertTrue(GeminiAudioTranscriber.buildGenerateContentUrl(it, model).isFailure)
+        }
+        MockWebServer().use { server ->
+            server.start()
+            val transcriber = GeminiAudioTranscriber(baseUrl = server.url("/").toString())
+            val badKey = "mock\nsecret"
+            assertTrue(transcriber.transcribeWav(wav, badKey).isFailure)
+            assertEquals(0, server.requestCount)
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", server.url("/other")))
+            server.enqueue(MockResponse().setBody("{}"))
+            val failure = transcriber.transcribeWav(wav, "test-key").exceptionOrNull()
+            assertTrue(failure?.message?.contains("302") == true)
+            assertEquals(1, server.requestCount)
         }
     }
 }

@@ -149,11 +149,18 @@ class GestureExecutor(
                 },
             )
 
+            // A field can change after the safety check, while the live node is being resolved.
+            if (node.isPassword || !node.isEditable || !node.isEnabled) {
+                return@withLock GestureResult.Failure(
+                    method = METHOD_SET_TEXT,
+                    reason = "Cannot type into a password, disabled or read-only field.",
+                )
+            }
             if (!node.isFocused) {
                 node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             }
 
-            val finalText = if (clearExisting || node.isPassword || node.isShowingHintText) {
+            val finalText = if (clearExisting || node.isShowingHintText) {
                 text
             } else {
                 val existing = node.text?.toString().orEmpty()
@@ -165,7 +172,7 @@ class GestureExecutor(
             }
             val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             if (ok) {
-                val logSummary = if (node.isPassword) "pwd len=${text.length}" else "len=${finalText.length}"
+                val logSummary = "len=${finalText.length}"
                 Log.d(TAG, "typeText succeeded via ACTION_SET_TEXT ($logSummary)")
                 GestureResult.Success(method = METHOD_SET_TEXT, detail = logSummary)
             } else {

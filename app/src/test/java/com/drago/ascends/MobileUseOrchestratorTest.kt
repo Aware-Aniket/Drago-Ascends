@@ -37,9 +37,16 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class MobileUseOrchestratorTest {
+    @Test fun simpleLaunchDoesNotConsumeMultistepCommands() {
+        assertTrue(MobileUseOrchestrator.isSingleLaunchGoal("Open Clock", "clock"))
+        assertTrue(MobileUseOrchestrator.isSingleLaunchGoal(" Launch   Calendar! ", "Calendar"))
+        assertFalse(MobileUseOrchestrator.isSingleLaunchGoal("Open Clock and set a timer", "Clock"))
+        assertFalse(MobileUseOrchestrator.isSingleLaunchGoal("Open Calculator", "Clock"))
+    }
 
     private class FakeBrain(
         private val script: (turnIndex: Int, userText: String) -> List<BrainEvent>,
@@ -161,6 +168,13 @@ class MobileUseOrchestratorTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val firstStepDone = CompletableDeferred<Unit>()
+            var continuousStops = 0
+            val continuousVoice = object : OrchestratorVoiceBridge {
+                override fun isContinuousVoiceActive() = true
+                override fun stopSpeakingOnly(reason: String) = Unit
+                override fun speak(text: String) = Unit
+                override fun stopAll(reason: String) { continuousStops++ }
+            }
             val brain = FakeBrain { idx, goal ->
                 if (idx == 0) {
                     listOf(BrainEvent.ActionProposed(AgentAction.TapNode(1, "Wi-Fi")))
@@ -182,7 +196,7 @@ class MobileUseOrchestratorTest {
                     }
                 },
                 overlayBridge = FakeOverlay(),
-                voiceBridge = FakeVoice(),
+                voiceBridge = continuousVoice,
                 traceLogger = trace,
                 logger = {},
             )
@@ -198,6 +212,7 @@ class MobileUseOrchestratorTest {
 
             assertTrue("Expected pacing delay to cancel immediately, took ${elapsedMs}ms", elapsedMs < 2000L)
             assertEquals(listOf("Original goal", "New steered goal"), brain.receivedGoals)
+            assertEquals("Steering should not turn off continuous listening", 0, continuousStops)
             assertEquals(1, orch.state.value.steeringCount)
             orch.destroy()
         } finally {

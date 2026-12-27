@@ -64,9 +64,10 @@ data class FrameDiffDecision(
     val diffScore: Float,
 )
 
-/**
- * Single encoded JPEG frame snapshot (no Bitmap reference retained).
- */
+/** A new instance on every window transition, including returns to the same activity. */
+class CaptureWindow(val packageName: String, val activityName: String, val openedAtMs: Long)
+
+/** Single encoded JPEG frame snapshot (no Bitmap reference retained). */
 class CapturedFrame(
     val sequence: Long,
     val timestampMs: Long,
@@ -76,6 +77,7 @@ class CapturedFrame(
     val jpegBytes: ByteArray,
     val diffScore: Float,
     val reason: FrameEmitReason,
+    val window: CaptureWindow? = null,
 ) {
     val sizeBytes: Int get() = jpegBytes.size
 
@@ -113,4 +115,13 @@ data class ScreenCaptureState(
     val lastFrame: CapturedFrame? = null,
     val statusMessage: String = "Idle",
     val errorMessage: String? = null,
-)
+) {
+    val shareableFrame: CapturedFrame?
+        get() = lastFrame?.takeIf {
+            serviceState == CaptureServiceState.ACTIVE && !isContentSecureOrHidden && !pausedByBlackFrame
+        }
+
+    /** Never carry a cached JPEG across a window switch or allow it to outlive screen sharing. */
+    fun frameFor(window: CaptureWindow?, packageName: String?): CapturedFrame? =
+        shareableFrame?.takeIf { window != null && it.window === window && window.packageName == packageName }
+}

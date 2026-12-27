@@ -25,14 +25,12 @@ import com.drago.ascends.brain.BrainSessionConfig
 import com.drago.ascends.brain.laptop.LaptopOllamaBrain
 import com.drago.ascends.core.model.AgentAction
 import com.drago.ascends.core.model.BrainProviderMode
-import com.drago.ascends.core.model.CloudApiPreset
 import com.drago.ascends.core.model.EncodedScreenshotMeta
 import com.drago.ascends.core.model.GesturePacing
 import com.drago.ascends.core.model.SafetyDecision
 import com.drago.ascends.core.model.ScreenObservation
 import com.drago.ascends.core.model.UiNodeSnapshot
 import com.drago.ascends.core.network.OllamaHealthClient
-import com.drago.ascends.core.network.OllamaPingResult
 import com.drago.ascends.overlay.CaptionPosition
 import com.drago.ascends.overlay.OverlaySnapshotState
 import com.drago.ascends.overlay.OverlayVisualState
@@ -48,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -114,6 +113,7 @@ class DashboardViewModel(
                         cloudBaseUrl = s.cloudBaseUrl,
                         cloudModelId = s.cloudModelId,
                         hasApiKey = s.hasApiKey,
+                        savedKeyOrigins = s.savedKeyOrigins,
                         pacing = s.pacing,
                         onboardingCompleted = s.onboardingCompleted,
                         soundEffectsEnabled = s.soundEffectsEnabled,
@@ -223,6 +223,7 @@ class DashboardViewModel(
             cloudBaseUrl = s.cloudBaseUrl,
             cloudModelId = s.cloudModelId,
             hasApiKey = s.hasApiKey,
+            savedKeyOrigins = s.savedKeyOrigins,
             pacing = s.pacing,
             diagnostic = Phase1DiagnosticState(
                 serviceBound = MobileUseAccessibilityService.isConnected.value,
@@ -283,11 +284,10 @@ class DashboardViewModel(
 
     fun onProviderModeSelected(mode: BrainProviderMode) {
         runtime.setProviderMode(mode)
-        if (mode == BrainProviderMode.CLOUD_API && !runtime.apiKeyStore.hasApiKey()) {
+        if (mode == BrainProviderMode.CLOUD_API && !runtime.settings.value.hasApiKey) {
             _uiState.update { current ->
                 current.copy(
-                    apiKeyPromptNotice = "Add an API key in Developer Diagnostics → Brain Provider to use Cloud API.",
-                    expandDiagnosticsNonce = current.expandDiagnosticsNonce + 1,
+                    apiKeyPromptNotice = "Choose Cloud API in Settings to add a key.",
                 )
             }
         } else {
@@ -296,46 +296,45 @@ class DashboardViewModel(
     }
 
     fun onCloudBaseUrlChanged(value: String) {
+        invalidateApiTest()
         runtime.setCloudBaseUrl(value)
     }
 
     fun onCloudModelIdChanged(value: String) {
+        invalidateApiTest()
         runtime.setCloudModelId(value)
     }
 
-    fun applyCloudPreset(preset: CloudApiPreset) {
-        runtime.setCloudBaseUrl(preset.baseUrl)
-        runtime.setCloudModelId(preset.defaultModel)
+    private fun invalidateApiTest() {
+        apiTestJob?.cancel()
         _uiState.update { it.copy(apiTestState = ApiTestUiState.Idle) }
     }
 
-    fun saveCloudApiKey(rawKey: String) {
-        runtime.saveApiKey(rawKey)
-        _uiState.update {
-            it.copy(
-                apiKeyPromptNotice = null,
-                apiTestState = ApiTestUiState.Idle,
-            )
-        }
+    fun saveCloudApiKey(baseUrl: String, rawKey: String): Boolean {
+        invalidateApiTest()
+        val saved = runtime.saveApiKey(baseUrl, rawKey)
+        if (saved) _uiState.update { it.copy(apiKeyPromptNotice = null) }
+        return saved
     }
 
-    fun clearCloudApiKey() {
-        runtime.clearApiKey()
-        _uiState.update { it.copy(apiTestState = ApiTestUiState.Idle) }
+    fun clearCloudApiKey(baseUrl: String) {
+        invalidateApiTest()
+        runtime.clearApiKey(baseUrl)
     }
 
-    fun testCloudApiConnection(draftKey: String) {
-        val key = draftKey.trim().ifEmpty { runtime.apiKeyStore.readApiKey().orEmpty() }
-        val baseUrl = _uiState.value.cloudBaseUrl
-        val modelId = _uiState.value.cloudModelId
+    fun testCloudApiConnection(baseUrl: String, modelId: String, draftKey: String) {
         apiTestJob?.cancel()
         apiTestJob = viewModelScope.launch {
             _uiState.update { it.copy(apiTestState = ApiTestUiState.Testing) }
+            val key = draftKey.trim().ifEmpty {
+                withContext(Dispatchers.IO) { runtime.apiKeyStore.readApiKey(baseUrl).orEmpty() }
+            }
             val result = runtime.cloudBrain.testConnection(
                 baseUrl = baseUrl,
                 modelId = modelId,
                 apiKey = key,
             )
+            ensureActive()
             _uiState.update { current ->
                 current.copy(
                     apiTestState = result.fold(
@@ -348,10 +347,14 @@ class DashboardViewModel(
     }
 
     fun onBaseUrlChanged(value: String) {
+        pingJob?.cancel()
+        _uiState.update { it.copy(pingState = PingUiState.Idle) }
         runtime.setLocalBaseUrl(value)
     }
 
     fun onModelIdChanged(value: String) {
+        pingJob?.cancel()
+        _uiState.update { it.copy(pingState = PingUiState.Idle) }
         runtime.setLocalModelId(value)
     }
 
@@ -359,26 +362,15 @@ class DashboardViewModel(
         runtime.setPacing(pacing)
     }
 
-    fun pingLaptopOllama() {
-        val snapshot = _uiState.value
+    fun pingLaptopOllama(baseUrl: String, modelId: String) {
         pingJob?.cancel()
         pingJob = viewModelScope.launch {
             _uiState.update { it.copy(pingState = PingUiState.Pinging) }
-            Log.d(TAG, "Pinging Ollama /api/tags at baseUrl=${snapshot.baseUrl}, model=${snapshot.modelId}")
             val result = healthClient.pingTags(
-                baseUrl = snapshot.baseUrl,
-                expectedModelId = snapshot.modelId,
+                baseUrl = baseUrl,
+                expectedModelId = modelId,
             )
-            when (result) {
-                is OllamaPingResult.Success -> Log.d(
-                    TAG,
-                    "Ollama reachable in ${result.latencyMs}ms; models=${result.models}; targetFound=${result.targetModelFound}",
-                )
-                is OllamaPingResult.Failure -> Log.w(
-                    TAG,
-                    "Ollama ping failed (url=${result.url}): ${result.message}",
-                )
-            }
+            ensureActive()
             _uiState.update { it.copy(pingState = PingUiState.Completed(result)) }
         }
     }
@@ -450,7 +442,11 @@ class DashboardViewModel(
                 append(" · ime=").append(obs.keyboardVisible)
                 if (result.truncated) append(" · capped")
             }
-            val formatted = UiTreePruner.formatObservationForLog(obs)
+            val formatted = if (SafetyGateEngine.canShareScreen(obs)) {
+                UiTreePruner.formatObservationForLog(obs)
+            } else {
+                "Screen details hidden to protect sensitive information."
+            }
             _uiState.update { current ->
                 current.copy(
                     diagnostic = current.diagnostic.copy(
@@ -720,7 +716,6 @@ class DashboardViewModel(
     fun submitTextCommand() {
         val command = _uiState.value.overlayLab.textCommandDraft.trim()
         if (command.isEmpty()) return
-        Log.d(TAG, "Control Pill Text-Command sheet submitted: \"$command\"")
         _uiState.update { current ->
             current.copy(
                 overlayLab = current.overlayLab.copy(
@@ -768,7 +763,7 @@ class DashboardViewModel(
         val clean = text.trim()
         if (clean.isEmpty()) return
         _uiState.update { it.copy(orchestrator = it.orchestrator.copy(goalDraft = clean)) }
-        runtime.orchestrator.onUserCommand(clean, runtime.buildOrchestratorConfig())
+        runtime.submitTextCommand(clean)
     }
 
     fun completeOnboarding() {
@@ -831,10 +826,10 @@ class DashboardViewModel(
 
     fun onContinuousEngineModeSelected(mode: ContinuousEngineMode) {
         runtime.setContinuousEngineMode(mode)
-        if (mode == ContinuousEngineMode.CLOUD_STT_API && !runtime.apiKeyStore.hasApiKey()) {
+        if (mode == ContinuousEngineMode.CLOUD_STT_API && !runtime.voiceState.value.cloudSttHasApiKey) {
             _uiState.update { current ->
                 current.copy(
-                    apiKeyPromptNotice = "Add API key in Developer Diagnostics → Brain Provider or switch to Local Vosk.",
+                    apiKeyPromptNotice = "Choose Gemini under AI connection → Cloud API or switch to Local Vosk.",
                 )
             }
         }
@@ -859,7 +854,7 @@ class DashboardViewModel(
     fun onOpenDiagnosticsForApiKey() {
         _uiState.update { current ->
             current.copy(
-                apiKeyPromptNotice = "Add API key in Developer Diagnostics → Brain Provider or switch to Local Vosk.",
+                apiKeyPromptNotice = "Choose Gemini under AI connection → Cloud API or switch to Local Vosk.",
                 expandDiagnosticsNonce = current.expandDiagnosticsNonce + 1,
             )
         }
@@ -870,6 +865,18 @@ class DashboardViewModel(
     }
 
     fun startVoiceOrBargeIn(useOrchestratorWhenIdle: Boolean = false) {
+        if (!useOrchestratorWhenIdle &&
+            (orchestrator.state.value.isRunning || voiceEngine.state.value.continuousMode)
+        ) {
+            _uiState.update { current ->
+                current.copy(
+                    voiceLoopback = current.voiceLoopback.copy(
+                        errorMessage = "Stop the active task or continuous listening before testing voice loopback.",
+                    ),
+                )
+            }
+            return
+        }
         voiceLoopbackJob?.cancel()
         viewModelScope.launch { voiceBrain.stopSession() }
         runtime.startVoiceOrBargeIn(useOrchestratorWhenIdle = useOrchestratorWhenIdle)
@@ -928,15 +935,8 @@ class DashboardViewModel(
                 )
             }
 
-            // Use live pruned UI tree when Accessibility Service is bound; empty/text-only fallback otherwise.
-            val observation = MobileUseAccessibilityService.instance
-                ?.capturePrunedTree(logOutput = false)
-                ?.observation
-                ?: ScreenObservation(
-                    timestampMs = System.currentTimeMillis(),
-                    packageName = "unknown",
-                    nodes = emptyList(),
-                )
+            // Only the user's command and a simulated Settings tree belong in this diagnostic.
+            val observation = buildSyntheticObservation(useSparseTree = false, screenshot = null)
             lastVoiceObservation = observation
 
             try {
@@ -1147,18 +1147,12 @@ class DashboardViewModel(
         }
     }
 
-    private suspend fun prepareBenchmarkScreenshot(sparse: Boolean): Pair<EncodedScreenshotMeta?, String> {
-        val captureState = ScreenCaptureService.state.value
-        val liveFrame = captureState.lastFrame
-        if (liveFrame != null && !captureState.isContentSecureOrHidden) {
-            return liveFrame.toEncodedScreenshotMeta(includeBase64 = true) to
-                "live capture (#${liveFrame.sequence}, ${liveFrame.widthPx}×${liveFrame.heightPx})"
-        }
-        return withContext(Dispatchers.IO) {
+    // A benchmark may use a different server than a live task. Never reuse a shared frame.
+    private suspend fun prepareBenchmarkScreenshot(sparse: Boolean): Pair<EncodedScreenshotMeta, String> =
+        withContext(Dispatchers.Default) {
             val meta = createSyntheticScreenshotMeta(sparse = sparse)
-            meta to "synthetic 540×960 JPEG (q=65)"
+            meta to "synthetic ${meta.widthPx}×${meta.heightPx} JPEG"
         }
-    }
 
     private fun createSyntheticScreenshotMeta(sparse: Boolean): EncodedScreenshotMeta {
         val w = 540
@@ -1381,10 +1375,7 @@ class DashboardViewModel(
     private fun formatSafetyBadge(action: AgentAction, observation: ScreenObservation?): String {
         val decision = SafetyGateEngine.evaluate(
             action = action,
-            context = SafetyContext(
-                observation = observation,
-                isCaptureSecureOrHidden = ScreenCaptureService.state.value.isContentSecureOrHidden,
-            ),
+            context = SafetyContext(observation = observation),
         )
         return when (decision) {
             is SafetyDecision.Allow -> "SafetyGate: ALLOW"

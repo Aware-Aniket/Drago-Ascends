@@ -5,6 +5,10 @@ import com.drago.ascends.accessibility.GestureExecutor
 import com.drago.ascends.accessibility.GestureResult
 import com.drago.ascends.core.model.AgentAction
 import com.drago.ascends.core.model.SafetyDecision
+import com.drago.ascends.core.model.ScreenObservation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 sealed interface ConfirmationOutcome {
     data object Approved : ConfirmationOutcome
@@ -37,6 +41,7 @@ sealed interface GateExecutionResult {
 class SafetyActionExecutor(
     private val gestureExecutorProvider: () -> GestureExecutor,
     private val confirmationPrompter: suspend (SafetyDecision.RequireConfirmation) -> ConfirmationOutcome,
+    private val currentObservation: () -> ScreenObservation?,
     private val appPackageResolver: ((appName: String) -> String?)? = null,
     private val appLauncher: ((packageName: String) -> GestureResult)? = null,
     private val logger: (String) -> Unit = { Log.d(TAG, it) },
@@ -59,45 +64,64 @@ class SafetyActionExecutor(
             context
         }
         val decision = SafetyGateEngine.evaluate(action, effectiveContext)
-        return when (decision) {
+        when (decision) {
             is SafetyDecision.Block -> {
-                logger("BLOCK [${decision.ruleId}] action=${SafetyGateEngine.summarizeAction(action)} reason=${decision.reason}")
-                GateExecutionResult.Blocked(decision)
+                logger("BLOCK [${decision.ruleId}] action=${action.javaClass.simpleName}")
+                return GateExecutionResult.Blocked(decision)
             }
 
             is SafetyDecision.RequireConfirmation -> {
-                logger("CONFIRM [${decision.riskLevel}] action=${SafetyGateEngine.summarizeAction(action)} reason=${decision.reason}")
+                logger("CONFIRM [${decision.riskLevel}] action=${action.javaClass.simpleName}")
                 val outcome = try {
                     confirmationPrompter(decision)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     ConfirmationOutcome.Denied("Confirmation error (fail-closed): ${e.message ?: "error"}")
                 }
                 when (outcome) {
                     is ConfirmationOutcome.Approved -> {
-                        logger("APPROVED action=${SafetyGateEngine.summarizeAction(action)}")
-                        val gestureResult = if (dryRun) null else dispatch(action, resolvedPkg, effectiveContext.observation)
-                        GateExecutionResult.Executed(decision, gestureResult, dryRun = dryRun)
+                        logger("APPROVED action=${action.javaClass.simpleName}")
                     }
                     is ConfirmationOutcome.Denied -> {
-                        logger("DENIED action=${SafetyGateEngine.summarizeAction(action)} reason=${outcome.reason}")
-                        GateExecutionResult.Denied(decision, outcome.reason)
+                        logger("DENIED action=${action.javaClass.simpleName}")
+                        return GateExecutionResult.Denied(decision, outcome.reason)
                     }
                 }
             }
 
             is SafetyDecision.Allow -> {
-                logger("ALLOW action=${SafetyGateEngine.summarizeAction(action)} dryRun=$dryRun")
-                val gestureResult = if (dryRun) null else dispatch(action, resolvedPkg, effectiveContext.observation)
-                GateExecutionResult.Executed(decision, gestureResult, dryRun = dryRun)
+                logger("ALLOW action=${action.javaClass.simpleName} dryRun=$dryRun")
             }
         }
+        if (dryRun) return GateExecutionResult.Executed(decision, null, dryRun = true)
+
+        // Inference and confirmation take time. Re-sample only after approval so a changed
+        // foreground app or recycled node ID never inherits the original screen's verdict.
+        currentCoroutineContext().ensureActive()
+        if (!SafetyGateEngine.isEscapeHatchAction(action) && action !is AgentAction.AnnotateScreen) {
+            val live = try {
+                currentObservation()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            SafetyGateEngine.recheck(action, effectiveContext, decision, live)?.let { block ->
+                logger("BLOCK [${block.ruleId}] after screen refresh")
+                return GateExecutionResult.Blocked(block)
+            }
+        }
+        val gestureResult = dispatch(action, resolvedPkg, effectiveContext.observation)
+        return GateExecutionResult.Executed(decision, gestureResult)
     }
 
     private suspend fun dispatch(
         action: AgentAction,
         resolvedOpenAppPackage: String?,
-        observation: com.drago.ascends.core.model.ScreenObservation?,
+        observation: ScreenObservation?,
     ): GestureResult {
+        currentCoroutineContext().ensureActive()
         val executor = gestureExecutorProvider()
         return when (action) {
             is AgentAction.TapNode -> executor.tapNode(action.nodeId)
@@ -106,9 +130,16 @@ class SafetyActionExecutor(
                     ?: return GestureResult.Failure("TAP_SOM", "Unknown SoM mark id=${action.markId}")
                 executor.tapNormalizedXY(mark.centerX, mark.centerY)
             }
-            is AgentAction.TapXY -> executor.tapNormalizedXY(action.x, action.y)
+            is AgentAction.TapXY -> {
+                val (x, y) = SafetyGateEngine.toNormalizedPoint(action, observation)
+                executor.tapNormalizedXY(x, y)
+            }
             is AgentAction.TypeText -> executor.typeText(action.text, action.nodeId, action.clearExisting)
-            is AgentAction.Swipe -> executor.swipeNormalized(action.startX, action.startY, action.endX, action.endY, action.durationMs)
+            is AgentAction.Swipe -> {
+                val swipe = SafetyGateEngine.normalizedSwipe(action, observation)
+                    ?: return GestureResult.Failure("SWIPE", "Screen bounds unavailable")
+                executor.swipeNormalized(swipe.startX, swipe.startY, swipe.endX, swipe.endY, swipe.durationMs)
+            }
             is AgentAction.Scroll -> {
                 val (sx, sy, ex, ey) = when (action.direction) {
                     com.drago.ascends.core.model.ScrollDirection.DOWN -> listOf(500f, 750f, 500f, 250f)

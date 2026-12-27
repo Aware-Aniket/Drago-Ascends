@@ -4,6 +4,7 @@ import android.util.Log
 import com.drago.ascends.core.model.ScreenObservation
 import com.drago.ascends.perception.MlKitSomDetector
 import com.drago.ascends.perception.TreeRichnessScorer
+import com.drago.ascends.safety.SafetyGateEngine
 import com.drago.ascends.service.MobileUseAccessibilityService
 import com.drago.ascends.service.ScreenCaptureService
 
@@ -30,28 +31,14 @@ class HybridPerceptionProvider : PerceptionProvider {
         val captureState = ScreenCaptureService.state.value
         val isSecure = captureState.isContentSecureOrHidden || pruned.isContentSecureOrHidden
         val level = TreeRichnessScorer.treeRichnessScore(pruned, sparseNodeThreshold)
-        val latestFrame = captureState.lastFrame
-        val shouldAttachImage = !isSecure &&
-            latestFrame != null &&
-            (visionModeEnabled || level == TreeRichnessScorer.LEVEL_1_VISUAL_SOM)
-
-        val screenshotMeta = if (shouldAttachImage) {
-            latestFrame.toEncodedScreenshotMeta(includeBase64 = true)
-        } else {
-            null
-        }
-
         val combined = pruned.copy(
             isContentSecureOrHidden = isSecure,
-            screenshot = screenshotMeta,
             perceptionLevel = level,
         )
 
         return CapturedPerception(
             observation = combined,
             isCaptureSecureOrHidden = isSecure,
-            imageAttached = shouldAttachImage,
-            imageSizeBytes = if (shouldAttachImage) latestFrame.sizeBytes else 0,
         )
     }
 
@@ -61,25 +48,32 @@ class HybridPerceptionProvider : PerceptionProvider {
         sparseNodeThreshold: Int,
     ): CapturedPerception {
         val obs = captured.observation
-        val level = TreeRichnessScorer.treeRichnessScore(obs, sparseNodeThreshold)
-        val labeledInteractive = TreeRichnessScorer.countLabeledClickableNodes(obs)
-        val pkg = obs.packageName ?: "unknown"
-        if (captured.isCaptureSecureOrHidden || level != TreeRichnessScorer.LEVEL_1_VISUAL_SOM) {
-            Log.d(TAG, "level=$level labeledInteractive=$labeledInteractive somMarks=0 pkg=$pkg")
-            return captured
+        val useOcr = obs.perceptionLevel == TreeRichnessScorer.LEVEL_1_VISUAL_SOM
+        if ((!visionModeEnabled && !useOcr) || captured.isCaptureSecureOrHidden ||
+            !SafetyGateEngine.canShareScreen(obs)
+        ) return captured
+
+        val window = MobileUseAccessibilityService.instance?.foregroundWindow ?: return captured
+        val frame = ScreenCaptureService.state.value.frameFor(window, obs.packageName) ?: return captured
+        // OCR may suspend. Attach only the exact JPEG whose marks we computed, and only while
+        // its window and capture session are still current.
+        val marks = if (useOcr) MlKitSomDetector.detectMarks(frame.jpegBytes) else emptyList()
+        val current = ScreenCaptureService.state.value
+        if (current.isContentSecureOrHidden || MobileUseAccessibilityService.instance?.foregroundWindow !== window) {
+            return captured.copy(
+                observation = obs.copy(isContentSecureOrHidden = true),
+                isCaptureSecureOrHidden = true,
+            )
         }
-        val latestFrame = ScreenCaptureService.state.value.lastFrame
-        if (latestFrame == null) {
-            Log.d(TAG, "level=$level labeledInteractive=$labeledInteractive somMarks=0 pkg=$pkg")
-            return captured
-        }
-        val marks = MlKitSomDetector.detectMarks(latestFrame.jpegBytes)
-        Log.d(TAG, "level=$level labeledInteractive=$labeledInteractive somMarks=${marks.size} pkg=$pkg")
+        if (current.frameFor(window, obs.packageName) !== frame) return captured
+        Log.d(TAG, "level=${obs.perceptionLevel} somMarks=${marks.size}")
         return captured.copy(
             observation = obs.copy(
                 somMarks = marks,
-                perceptionLevel = level,
+                screenshot = frame.toEncodedScreenshotMeta(includeBase64 = true),
             ),
+            imageAttached = true,
+            imageSizeBytes = frame.sizeBytes,
         )
     }
 

@@ -1,5 +1,6 @@
 package com.drago.ascends.ui.theme
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -57,26 +58,22 @@ private val DragoDarkColorScheme = darkColorScheme(
     surfaceContainer = GlassSurface,
     surfaceContainerHigh = GlassElevated,
     surfaceContainerHighest = Color(0xFF1A202E),
-    outline = HairlineRim,
-    outlineVariant = Color(0xFF1C2230),
-    error = CrimsonStop,
-    onError = Color.White,
+    outline = Color(0xFF6C768B),
+    outlineVariant = HairlineRim,
+    error = CrimsonSoft,
+    onError = ObsidianVoid,
     errorContainer = StatusErrorContainerDark,
     onErrorContainer = CrimsonSoft,
 )
 
 val LocalStatusPalette = staticCompositionLocalOf { DragoStatusPalette }
 
-/**
- * Locked dark Drago Design System theme — keeps the Obsidian Void aesthetic
- * consistent across Android 12–16 regardless of system wallpaper or light mode.
- */
 @Composable
-fun DragoTheme(
-    darkTheme: Boolean = true,
-    content: @Composable () -> Unit,
-) {
-    CompositionLocalProvider(LocalStatusPalette provides DragoStatusPalette) {
+fun DragoTheme(content: @Composable () -> Unit) {
+    CompositionLocalProvider(
+        LocalStatusPalette provides DragoStatusPalette,
+        LocalContentColor provides DragoTextPrimary,
+    ) {
         MaterialTheme(
             colorScheme = DragoDarkColorScheme,
             typography = DragoTypography,

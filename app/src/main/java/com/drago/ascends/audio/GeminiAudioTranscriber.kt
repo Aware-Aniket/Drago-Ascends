@@ -1,5 +1,7 @@
 package com.drago.ascends.audio
 
+import com.drago.ascends.core.network.ModelEndpoint
+import com.drago.ascends.safety.CredentialRedactor
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -18,7 +20,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Call
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -30,15 +31,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * Security guarantees:
  * - Sends the key strictly in the `x-goog-api-key` HTTP header (NEVER in the URL query string).
  * - Never logs the API key, raw PCM bytes, or base64 WAV payloads.
- * - Scrubs any accidental key echo or key-like tokens from returned error strings.
+ * - Never returns provider error bodies or follows redirects with a credential header.
  * - All Regex patterns are Android-ICU-safe (no unescaped `{` or `}`).
  */
 class GeminiAudioTranscriber(
     private val baseUrl: String = DEFAULT_BASE_URL,
-    private val httpClient: OkHttpClient = defaultHttpClient(),
+    httpClient: OkHttpClient = defaultHttpClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val base64Encoder: (ByteArray) -> String = { Base64.getEncoder().encodeToString(it) },
 ) {
+    private val httpClient = httpClient.newBuilder().followRedirects(false).build()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     @Volatile
@@ -55,16 +57,16 @@ class GeminiAudioTranscriber(
         modelId: String = DEFAULT_MODEL_ID,
     ): Result<String> = withContext(ioDispatcher) {
         val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
-            return@withContext Result.failure(IllegalStateException(MISSING_KEY_MESSAGE))
+        keyError(cleanKey)?.let {
+            return@withContext Result.failure(IllegalStateException(it))
         }
         if (wavBytes.size <= PcmWavEncoder.HEADER_SIZE_BYTES) {
             return@withContext Result.success("")
         }
 
         val cleanModel = modelId.trim().ifEmpty { DEFAULT_MODEL_ID }
-        val url = buildGenerateContentUrl(baseUrl, cleanModel).getOrElse { err ->
-            return@withContext Result.failure(IllegalStateException(scrubSecret(err.message ?: "Invalid STT endpoint.", cleanKey)))
+        val url = buildGenerateContentUrl(baseUrl, cleanModel).getOrElse {
+            return@withContext Result.failure(IllegalStateException("Invalid Gemini voice endpoint or model ID."))
         }
 
         val audioBase64 = base64Encoder(wavBytes)
@@ -118,12 +120,13 @@ class GeminiAudioTranscriber(
         activeCall = call
         try {
             call.execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val friendly = mapHttpError(response.code, rawBody, cleanKey)
-                    return@withContext Result.failure(IllegalStateException(friendly))
+                    return@withContext Result.failure(IllegalStateException(mapHttpError(response.code)))
                 }
-                val transcript = parseCandidateTranscript(rawBody)
+                val transcript = parseCandidateTranscript(response.body?.string().orEmpty())
+                if (transcript.contains(cleanKey) || CredentialRedactor.containsSecret(transcript)) {
+                    return@withContext Result.failure(IllegalStateException("Sensitive voice content withheld."))
+                }
                 Result.success(transcript)
             }
         } catch (ce: CancellationException) {
@@ -132,14 +135,14 @@ class GeminiAudioTranscriber(
             Result.failure(IllegalStateException("Offline — check internet connection or switch to Local Vosk."))
         } catch (_: SocketTimeoutException) {
             Result.failure(IllegalStateException("API voice transcription timed out."))
-        } catch (ioe: IOException) {
+        } catch (_: IOException) {
             if (call.isCanceled()) {
                 Result.failure(CancellationException("Transcription cancelled"))
             } else {
-                Result.failure(IllegalStateException(scrubSecret(ioe.message ?: "Network error", cleanKey)))
+                Result.failure(IllegalStateException("The Gemini voice connection failed."))
             }
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException(scrubSecret(e.message ?: e.javaClass.simpleName, cleanKey)))
+        } catch (_: Exception) {
+            Result.failure(IllegalStateException("Gemini voice transcription failed."))
         } finally {
             if (activeCall === call) {
                 activeCall = null
@@ -169,32 +172,40 @@ class GeminiAudioTranscriber(
         }
     }
 
-    private fun mapHttpError(code: Int, rawBody: String, apiKey: String): String {
-        val snippet = scrubSecret(rawBody.take(180), apiKey).trim()
+    private fun mapHttpError(code: Int): String {
         return when (code) {
+            in 300..399 -> "Gemini STT redirect blocked (HTTP $code)."
             401, 403 -> "Invalid or unauthorized Gemini API key (HTTP $code)."
             429 -> "Gemini STT rate-limited (HTTP 429). Wait a moment or switch to Local Vosk."
             503 -> "Gemini STT temporarily unavailable (HTTP 503). Retry or switch to Local Vosk."
-            else -> if (snippet.isNotEmpty()) "Gemini STT HTTP $code: $snippet" else "Gemini STT HTTP $code"
+            else -> "Gemini STT request failed (HTTP $code)."
         }
     }
 
     companion object {
         const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
         const val DEFAULT_MODEL_ID = VoiceState.DEFAULT_REST_CLOUD_STT_MODEL_ID
-        const val MISSING_KEY_MESSAGE = "Add API key in Diagnostics or switch to Local Vosk"
+        const val MISSING_KEY_MESSAGE = "Add a Gemini key in Settings → AI connection → Cloud API or switch to Local Vosk."
         const val TRANSCRIBE_PROMPT =
             "Transcribe only a clear, direct English device-control command addressed to the phone assistant, in plain text. Return an empty string for silence, background noise, music, TV/video audio, side conversations, non-English chatter, or muffled/unintelligible speech. No quotes, no explanations."
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val AIZA_TOKEN_REGEX = Regex("AIza[0-9A-Za-z_\\-]+")
-        private val AQ_TOKEN_REGEX = Regex("AQ\\.[0-9A-Za-z_\\-.]+")
+        private val MODEL_ID = Regex("[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+        internal fun keyError(key: String): String? = when {
+            key.isEmpty() -> MISSING_KEY_MESSAGE
+            key.any { it !in '!'..'~' } -> "Enter a Gemini key without spaces or line breaks."
+            else -> null
+        }
 
         fun buildGenerateContentUrl(baseUrl: String, modelId: String): Result<String> {
             val base = baseUrl.trim().trimEnd('/').ifEmpty { DEFAULT_BASE_URL }
-            val parsed = base.toHttpUrlOrNull()
+            val parsed = ModelEndpoint.gemini(base)
                 ?: return Result.failure(IllegalArgumentException("Invalid Gemini STT base URL."))
             val normalizedModel = modelId.trim().removePrefix("models/").ifEmpty { DEFAULT_MODEL_ID }
+            if (!MODEL_ID.matches(normalizedModel) || CredentialRedactor.containsSecret(normalizedModel)) {
+                return Result.failure(IllegalArgumentException("Invalid Gemini voice model ID."))
+            }
             val built = parsed.newBuilder()
                 .addPathSegment("v1beta")
                 .addPathSegment("models")
@@ -218,17 +229,6 @@ class GeminiAudioTranscriber(
                 }
             }
             return s
-        }
-
-        fun scrubSecret(text: String, apiKey: String): String {
-            var result = text
-            val cleanKey = apiKey.trim()
-            if (cleanKey.length >= 6) {
-                result = result.replace(cleanKey, "[REDACTED_KEY]")
-            }
-            result = AIZA_TOKEN_REGEX.replace(result, "[REDACTED_KEY]")
-            result = AQ_TOKEN_REGEX.replace(result, "[REDACTED_KEY]")
-            return result
         }
 
         private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()

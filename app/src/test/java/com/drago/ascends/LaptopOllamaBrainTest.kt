@@ -26,6 +26,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LaptopOllamaBrainTest {
+    @Test fun dashboardIsPrivateAndLaunchUsesTheAppTool() {
+        val home = makeObservation(3).copy(packageName = "com.drago.ascends")
+        val prompt = LaptopOllamaBrain.buildUserPromptContent("Open Clock", home)
+        assertTrue(prompt.contains("Open Clock"))
+        assertTrue(prompt.contains("open_app"))
+        assertFalse(prompt.contains("Item 0"))
+        assertFalse(LaptopOllamaBrain.shouldAttachScreenshot(home, visionModeEnabled = true))
+    }
 
     private fun makeObservation(
         nodeCount: Int,
@@ -61,6 +69,43 @@ class LaptopOllamaBrainTest {
                 EncodedScreenshotMeta(widthPx = 540, heightPx = 1200, shortEdgePx = 540, base64Payload = it)
             },
         )
+    }
+
+    @Test
+    fun withholdsTextAndScreenshotForSensitiveAppsAndPasswordFields() {
+        val screen = makeObservation(3)
+        listOf(
+            screen.copy(packageName = "com.oplus.securitycenter"),
+            screen.copy(isContentSecureOrHidden = true),
+            screen.copy(nodes = listOf(UiNodeSnapshot(1, text = "password", isPassword = true))),
+            screen.copy(nodes = listOf(UiNodeSnapshot(1, text = "AQ.sample.secret"))),
+        ).forEach { obs ->
+            val prompt = LaptopOllamaBrain.buildUserPromptContent("Find AQ.sample.key", obs)
+            assertTrue(prompt.contains("Screen content withheld"))
+            assertFalse(prompt.contains("AQ.sample"))
+            assertFalse(prompt.contains("Item 0"))
+            assertFalse(prompt.contains("password"))
+            assertFalse(LaptopOllamaBrain.shouldAttachScreenshot(obs, visionModeEnabled = true))
+        }
+    }
+
+    @Test
+    fun truncatedStreamNeverDispatchesAPartialAction() = runTest {
+        MockWebServer().use { server ->
+            val partial = """{"message":{"tool_calls":[{"function":{"name":"tap_node","arguments":{"node_id":2}}}]},"done":false}"""
+            server.enqueue(MockResponse().setBody(partial + "\n"))
+            server.start()
+            val brain = LaptopOllamaBrain(logger = {})
+            val events = mutableListOf<BrainEvent>()
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                brain.events.collect { events += it }
+            }
+            brain.startSession(BrainSessionConfig(baseUrl = server.url("/").toString()))
+            brain.runTurn("Try a tap", makeObservation(3))
+            testScheduler.runCurrent()
+            assertTrue(events.any { it is BrainEvent.Error })
+            assertTrue(events.none { it is BrainEvent.ActionProposed })
+        }
     }
 
     @Test

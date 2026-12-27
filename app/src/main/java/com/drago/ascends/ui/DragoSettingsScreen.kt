@@ -1,85 +1,64 @@
 package com.drago.ascends.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.ui.res.painterResource
-import com.drago.ascends.R
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.drago.ascends.R
 import com.drago.ascends.audio.ContinuousEngineMode
 import com.drago.ascends.audio.ContinuousMidTaskMode
+import com.drago.ascends.audio.VoskModelStatus
 import com.drago.ascends.core.model.BrainProviderMode
-import com.drago.ascends.core.model.CloudApiPreset
 import com.drago.ascends.core.model.GesturePacing
-import com.drago.ascends.ui.theme.AstralCyan
-import com.drago.ascends.ui.theme.DragoTextMuted
 import com.drago.ascends.ui.theme.DragoTextPrimary
 import com.drago.ascends.ui.theme.DragoTextSecondary
 import com.drago.ascends.ui.theme.EmeraldAct
-import com.drago.ascends.ui.theme.GlassElevated
-import com.drago.ascends.ui.theme.GlassSurface
 import com.drago.ascends.ui.theme.HairlineRim
 import com.drago.ascends.ui.theme.MoltenAmber
 import com.drago.ascends.ui.theme.ObsidianVoid
 
-/**
- * Apple/Linear-grade Drago Settings screen matching `911865559_1798251675173556.png`.
- * Houses Brain, Voice Engine, Safety & Pacing, System, and the collapsible Developer Diagnostics slot
- * containing all Phase 1–7 lab cards so zero debug capabilities are lost.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DragoSettingsScreen(
     uiState: DashboardUiState,
@@ -88,12 +67,14 @@ fun DragoSettingsScreen(
     qsTileStatus: String?,
     onBack: () -> Unit,
     onProviderModeSelected: (BrainProviderMode) -> Unit,
+    onBaseUrlChanged: (String) -> Unit,
+    onModelIdChanged: (String) -> Unit,
+    onPingOllama: (String, String) -> Unit,
     onCloudBaseUrlChanged: (String) -> Unit,
     onCloudModelIdChanged: (String) -> Unit,
-    onApplyCloudPreset: (CloudApiPreset) -> Unit,
-    onSaveCloudApiKey: (String) -> Unit,
-    onClearCloudApiKey: () -> Unit,
-    onTestCloudApi: (String) -> Unit,
+    onSaveCloudApiKey: (String, String) -> Boolean,
+    onClearCloudApiKey: (String) -> Unit,
+    onTestCloudApi: (String, String, String) -> Unit,
     onContinuousEngineModeSelected: (ContinuousEngineMode) -> Unit,
     onOrchestratorSpeakToggled: (Boolean) -> Unit,
     onSoundEffectsToggled: (Boolean) -> Unit = {},
@@ -102,575 +83,357 @@ fun DragoSettingsScreen(
     onAddQuickSettingsTile: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onReplayOnboarding: () -> Unit,
+    initiallyOpenProvider: Boolean = false,
+    initiallyGeminiVoice: Boolean = false,
     developerDiagnosticsContent: @Composable () -> Unit,
 ) {
     val voice = uiState.voiceLoopback.voice
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
-    var showProviderSheet by rememberSaveable { mutableStateOf(false) }
-    var showApiKeySheet by rememberSaveable { mutableStateOf(false) }
-
+    var showConnection by rememberSaveable { mutableStateOf(initiallyOpenProvider) }
+    val needsGemini = voice.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API &&
+        !voice.cloudSttHasApiKey
+    var setupGeminiVoice by rememberSaveable {
+        mutableStateOf(initiallyGeminiVoice && needsGemini)
+    }
+    var lastPrompt by rememberSaveable { mutableIntStateOf(uiState.expandDiagnosticsNonce) }
     LaunchedEffect(uiState.expandDiagnosticsNonce) {
-        if (uiState.expandDiagnosticsNonce > 0) {
-            diagnosticsExpanded = true
+        if (uiState.expandDiagnosticsNonce > lastPrompt) {
+            setupGeminiVoice = needsGemini
+            showConnection = true
+        }
+        lastPrompt = uiState.expandDiagnosticsNonce
+    }
+    val cloud = uiState.providerMode == BrainProviderMode.CLOUD_API
+    val connectionLabel = remember(cloud, uiState.cloudBaseUrl, uiState.cloudModelId, uiState.modelId) {
+        if (cloud) {
+            val provider = presetForUrl(uiState.cloudBaseUrl)?.label ?: "Custom API"
+            "$provider · ${uiState.cloudModelId}"
+        } else {
+            "Local Ollama · ${uiState.modelId}"
         }
     }
-
-    val activePresetName = CloudApiPreset.PRESETS.firstOrNull {
-        uiState.cloudBaseUrl.contains(it.baseUrl.removePrefix("https://").substringBefore('/'), ignoreCase = true)
-    }?.label ?: "Custom"
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianVoid)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Header: back chevron < + eyebrow DRAGO ASCENDS + bold Settings + live status pill.
         Row(
             modifier = Modifier
+                .widthIn(max = 680.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 6.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_drago_chevron_left),
+                    painterResource(R.drawable.ic_drago_chevron_left),
                     contentDescription = "Back to Home",
                     tint = DragoTextPrimary,
-                    modifier = Modifier.size(24.dp),
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "DRAGO ASCENDS",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        letterSpacing = 1.6.sp,
-                        fontSize = 11.sp,
-                    ),
-                    color = DragoTextSecondary,
-                )
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp),
-                    color = DragoTextPrimary,
-                )
-            }
-            DragoStatusPill(label = statusLabel, accentColor = statusColor)
+            Text(
+                "Settings",
+                modifier = Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            DragoStatusPill(statusLabel, statusColor, modifier = Modifier.widthIn(max = 124.dp))
         }
-
+        HorizontalDivider(color = HairlineRim)
         Column(
             modifier = Modifier
+                .widthIn(max = 680.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .imePadding()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(horizontal = 18.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            // --- BRAIN ---
-            SettingsSection(title = "BRAIN") {
-                DragoSegmentedToggle(
-                    options = listOf(
-                        BrainProviderMode.LOCAL_OLLAMA to "Local Ollama",
-                        BrainProviderMode.CLOUD_API to "Cloud API",
-                    ),
-                    selected = uiState.providerMode,
-                    accentColor = MoltenAmber,
-                    onSelect = onProviderModeSelected,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                DragoGlassCard {
-                    SettingsNavRow(
-                        title = "Provider",
-                        valueText = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-                            "$activePresetName · ${uiState.cloudModelId}"
-                        } else {
-                            "Ollama · ${uiState.modelId}"
-                        },
-                        onClick = { showProviderSheet = true },
-                    )
-                    HorizontalDivider(thickness = 1.dp, color = HairlineRim)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showApiKeySheet = true }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "API Key",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                            color = DragoTextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (uiState.hasApiKey) EmeraldAct.copy(alpha = 0.14f) else MoltenAmber.copy(alpha = 0.14f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (uiState.hasApiKey) EmeraldAct.copy(alpha = 0.45f) else MoltenAmber.copy(alpha = 0.45f),
-                            ),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (uiState.hasApiKey) EmeraldAct else MoltenAmber),
-                                )
-                                Text(
-                                    text = if (uiState.hasApiKey) "Keystore Encrypted" else "Add key",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (uiState.hasApiKey) EmeraldAct else MoltenAmber,
-                                )
-                            }
-                        }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_drago_chevron_right),
-                            contentDescription = null,
-                            tint = DragoTextMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                uiState.apiKeyPromptNotice?.let { notice ->
-                    Text(
-                        text = notice,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MoltenAmber,
-                        modifier = Modifier.padding(top = 6.dp, start = 4.dp),
-                    )
-                }
-            }
-
-            // --- VOICE ENGINE ---
-            SettingsSection(title = "VOICE ENGINE") {
-                DragoSegmentedToggle(
-                    options = listOf(
-                        ContinuousEngineMode.VOSK_STREAMING to "Local Vosk",
-                        ContinuousEngineMode.CLOUD_STT_API to "API Voice",
-                        ContinuousEngineMode.ANDROID_STT to "Android",
-                    ),
-                    selected = voice.continuousEngineMode,
-                    accentColor = AstralCyan,
-                    onSelect = onContinuousEngineModeSelected,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                DragoGlassCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Speak replies (TTS)",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                            color = DragoTextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        DragoSwitch(
-                            checked = uiState.orchestrator.speakReplies,
-                            onCheckedChange = onOrchestratorSpeakToggled,
-                            accentColor = AstralCyan,
-                        )
-                    }
-                    HorizontalDivider(thickness = 1.dp, color = HairlineRim)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Sound effects",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                            color = DragoTextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        DragoSwitch(
-                            checked = uiState.soundEffectsEnabled,
-                            onCheckedChange = onSoundEffectsToggled,
-                            accentColor = MoltenAmber,
-                        )
-                    }
-                    HorizontalDivider(thickness = 1.dp, color = HairlineRim)
-                    SettingsNavRow(
-                        title = "Mid-task behavior",
-                        valueText = voice.continuousMidTaskMode.label,
-                        onClick = {
-                            val next = if (voice.continuousMidTaskMode == ContinuousMidTaskMode.QUEUE) {
-                                ContinuousMidTaskMode.STEER
-                            } else {
-                                ContinuousMidTaskMode.QUEUE
-                            }
-                            onContinuousMidTaskModeSelected(next)
-                        },
-                    )
-                }
-            }
-
-            // --- SAFETY & PACING ---
-            SettingsSection(title = "SAFETY & PACING") {
-                DragoSegmentedToggle(
-                    options = listOf(
-                        GesturePacing.FAST to "Fast 150ms",
-                        GesturePacing.SUPERVISED to "Supervised 1200ms",
-                    ),
-                    selected = uiState.pacing,
-                    accentColor = MoltenAmber,
-                    onSelect = onPacingSelected,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                DragoGlassCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Hardware kill switch",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                            color = DragoTextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = GlassElevated,
-                            border = BorderStroke(1.dp, HairlineRim),
-                        ) {
-                            Text(
-                                text = "Vol-Down ×2",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = DragoTextSecondary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // --- SYSTEM ---
-            SettingsSection(title = "SYSTEM") {
-                DragoGlassCard {
-                    SettingsNavRow(
-                        title = "Quick Settings Tile",
-                        valueText = qsTileStatus ?: "Add tile",
-                        onClick = onAddQuickSettingsTile,
-                    )
-                    HorizontalDivider(thickness = 1.dp, color = HairlineRim)
-                    val a11yReady = uiState.accessibilityEnabled && uiState.diagnostic.serviceBound
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenAccessibilitySettings)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Accessibility Service",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                            color = DragoTextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (a11yReady) EmeraldAct else MoltenAmber),
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(
-                            text = if (a11yReady) "Active" else "Off",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                            color = if (a11yReady) EmeraldAct else MoltenAmber,
-                        )
-                        Icon(
-                            painter = painterResource(R.drawable.ic_drago_chevron_right),
-                            contentDescription = null,
-                            tint = DragoTextMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    if (!a11yReady) {
-                        Text(
-                            text = "After an app update on HyperOS, toggle Accessibility OFF → ON if it doesn't respond.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DragoTextSecondary,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                        )
-                    }
-                }
-            }
-
-            // --- DEVELOPER DIAGNOSTICS ---
-            DragoGlassCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { diagnosticsExpanded = !diagnosticsExpanded }
-                        .padding(horizontal = 16.dp, vertical = 15.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Developer Diagnostics",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = DragoTextPrimary,
-                        )
-                        Text(
-                            text = "Phase 1–7 labs, server ping, overlay & trace viewer",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = DragoTextSecondary,
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = if (diagnosticsExpanded) "Collapse" else "Expand",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
-                            color = MoltenAmber,
-                        )
-                        Icon(
-                            painter = painterResource(R.drawable.ic_drago_chevron_right),
-                            contentDescription = null,
-                            tint = MoltenAmber,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = diagnosticsExpanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    OutlinedButton(
-                        onClick = onReplayOnboarding,
-                        modifier = Modifier.fillMaxWidth(),
-                        border = BorderStroke(1.dp, HairlineRim),
-                    ) {
-                        Text("Replay Onboarding Screen", color = DragoTextSecondary)
-                    }
-                    developerDiagnosticsContent()
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-
-    if (showProviderSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showProviderSheet = false },
-            sheetState = sheetState,
-            containerColor = GlassSurface,
-        ) {
-            var draftKey by remember { mutableStateOf("") }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp)
-                    .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "Cloud API Provider",
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CloudApiPreset.PRESETS.forEach { preset ->
-                        val selected = uiState.cloudBaseUrl.contains(
-                            preset.baseUrl.removePrefix("https://").substringBefore('/'),
-                            ignoreCase = true,
-                        )
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onApplyCloudPreset(preset) },
-                            label = { Text(preset.label) },
-                        )
-                    }
-                }
-                Text(
-                    text = "Screen text/images are sent to the selected cloud provider.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DragoTextSecondary,
-                )
-                OutlinedTextField(
-                    value = uiState.cloudBaseUrl,
-                    onValueChange = onCloudBaseUrlChanged,
-                    label = { Text("API Base URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = uiState.cloudModelId,
-                    onValueChange = onCloudModelIdChanged,
-                    label = { Text("API Model ID") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = { showProviderSheet = false }) {
-                        Text("Close", color = DragoTextSecondary)
-                    }
-                    Button(
-                        onClick = { onTestCloudApi(draftKey) },
-                        colors = ButtonDefaults.buttonColors(containerColor = MoltenAmber, contentColor = ObsidianVoid),
-                    ) {
-                        Text("Test API")
-                    }
-                }
-                when (val testState = uiState.apiTestState) {
-                    is ApiTestUiState.Testing -> Text("Testing connection…", style = MaterialTheme.typography.labelMedium, color = AstralCyan)
-                    is ApiTestUiState.Success -> Text(testState.message, style = MaterialTheme.typography.labelMedium, color = EmeraldAct)
-                    is ApiTestUiState.Failure -> Text(testState.message, style = MaterialTheme.typography.labelMedium, color = Color(0xFFF87171))
-                    ApiTestUiState.Idle -> Unit
-                }
-            }
-        }
-    }
-
-    if (showApiKeySheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var draftKey by remember { mutableStateOf("") }
-        var showKey by remember { mutableStateOf(false) }
-        ModalBottomSheet(
-            onDismissRequest = { showApiKeySheet = false },
-            sheetState = sheetState,
-            containerColor = GlassSurface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp)
-                    .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "Android Keystore API Key",
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                Text(
-                    text = "Encrypted with hardware-backed AES-256-GCM. Never logged or written to trace files.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DragoTextSecondary,
-                )
-                OutlinedTextField(
-                    value = draftKey,
-                    onValueChange = { draftKey = it },
-                    label = { Text(if (uiState.hasApiKey) "Replace API key" else "Enter API key") },
-                    singleLine = true,
-                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    trailingIcon = {
-                        TextButton(onClick = { showKey = !showKey }) {
-                            Text(if (showKey) "Hide" else "Show", color = AstralCyan)
-                        }
+            DragoGlassCard(borderColor = MoltenAmber.copy(alpha = 0.35f)) {
+                SettingsLink(
+                    title = "AI connection",
+                    detail = connectionLabel,
+                    icon = R.drawable.ic_drago_lock,
+                    accent = MoltenAmber,
+                    onClick = {
+                        setupGeminiVoice = false
+                        showConnection = true
                     },
-                    modifier = Modifier.fillMaxWidth(),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = {
-                            onClearCloudApiKey()
-                            draftKey = ""
+                DividerInset()
+                Text(
+                    when {
+                        !cloud -> "Use your own server or switch to a cloud provider with an API key."
+                        uiState.hasApiKey -> "API key encrypted with Android Keystore"
+                        else -> "Add an API key to start using this provider."
+                    },
+                    color = when {
+                        !cloud -> DragoTextSecondary
+                        uiState.hasApiKey -> EmeraldAct
+                        else -> MoltenAmber
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+
+            SettingsGroup("Device access") {
+                val active = uiState.accessibilityEnabled && uiState.diagnostic.serviceBound
+                SettingsLink(
+                    title = "Accessibility",
+                    detail = when {
+                        active -> "Connected · Screen controls available"
+                        uiState.accessibilityEnabled -> "Waiting for Android to connect the service"
+                        else -> "Enable Drago Ascends to read and control other apps."
+                    },
+                    icon = R.drawable.ic_drago_shield,
+                    accent = if (active) EmeraldAct else MoltenAmber,
+                    onClick = onOpenAccessibilitySettings,
+                )
+                DividerInset()
+                SettingsLink(
+                    title = "Quick Settings tile",
+                    detail = qsTileStatus ?: "Add a shortcut to start and stop voice commands.",
+                    icon = R.drawable.ic_tile_voice,
+                    onClick = onAddQuickSettingsTile,
+                )
+            }
+
+            SettingsGroup("Voice and sound") {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
+                    DragoSegmentedToggle(
+                        options = listOf(
+                            ContinuousEngineMode.VOSK_STREAMING to "Local Vosk",
+                            ContinuousEngineMode.CLOUD_STT_API to "API Voice",
+                            ContinuousEngineMode.ANDROID_STT to "Android",
+                        ),
+                        selected = voice.continuousEngineMode,
+                        accentColor = MoltenAmber,
+                        onSelect = onContinuousEngineModeSelected,
+                    )
+                    Text(
+                        text = when (voice.continuousEngineMode) {
+                            ContinuousEngineMode.VOSK_STREAMING -> when (voice.voskModelStatus) {
+                                VoskModelStatus.READY -> "Speech recognition runs on your phone."
+                                VoskModelStatus.DOWNLOADING -> "Downloading voice model · ${voice.voskDownloadProgress}%"
+                                VoskModelStatus.UNPACKING -> "Preparing the voice model…"
+                                VoskModelStatus.ERROR -> "Download failed. Start voice again to retry."
+                                VoskModelStatus.MISSING -> "Offline recognition after a one-time download of about 40 MB."
+                            }
+                            ContinuousEngineMode.CLOUD_STT_API -> if (needsGemini) {
+                                "Voice commands go to Gemini. Save a Gemini key to use this option."
+                            } else {
+                                "Voice commands go to Gemini for transcription."
+                            }
+                            ContinuousEngineMode.ANDROID_STT -> if (voice.sttAvailable) {
+                                "Uses Android speech recognition. Your system may send audio online."
+                            } else {
+                                "Speech recognition is unavailable on this device. Try Local Vosk."
+                            }
                         },
-                        enabled = uiState.hasApiKey,
-                    ) {
-                        Text("Clear Key", color = Color(0xFFF87171))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { showApiKeySheet = false }) {
-                            Text("Cancel", color = DragoTextSecondary)
-                        }
-                        Button(
-                            onClick = {
-                                onSaveCloudApiKey(draftKey)
-                                draftKey = ""
-                                showApiKeySheet = false
-                            },
-                            enabled = draftKey.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = MoltenAmber, contentColor = ObsidianVoid),
-                        ) {
-                            Text("Save Key")
-                        }
+                        color = if (needsGemini) MoltenAmber else DragoTextSecondary,
+                        modifier = Modifier.padding(start = 2.dp, top = 10.dp, end = 2.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (needsGemini) {
+                        TextButton(onClick = {
+                            setupGeminiVoice = true
+                            showConnection = true
+                        }) { Text("Add Gemini key") }
                     }
                 }
+                DividerInset()
+                SettingsSwitch(
+                    title = "Speak replies",
+                    checked = uiState.orchestrator.speakReplies,
+                    onCheckedChange = onOrchestratorSpeakToggled,
+                )
+                DividerInset()
+                SettingsSwitch(
+                    title = "Sound effects",
+                    checked = uiState.soundEffectsEnabled,
+                    onCheckedChange = onSoundEffectsToggled,
+                )
+                DividerInset()
+                SettingsSwitch(
+                    title = "Steer immediately",
+                    detail = if (voice.continuousMidTaskMode == ContinuousMidTaskMode.STEER) {
+                        "New voice commands redirect the current task."
+                    } else {
+                        "New voice commands wait for the current task to finish."
+                    },
+                    checked = voice.continuousMidTaskMode == ContinuousMidTaskMode.STEER,
+                    onCheckedChange = {
+                        onContinuousMidTaskModeSelected(
+                            if (it) ContinuousMidTaskMode.STEER else ContinuousMidTaskMode.QUEUE,
+                        )
+                    },
+                )
+            }
+
+            SettingsGroup("Gesture pacing") {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    DragoSegmentedToggle(
+                        options = listOf(GesturePacing.SUPERVISED to "Supervised", GesturePacing.FAST to "Fast"),
+                        selected = uiState.pacing,
+                        accentColor = MoltenAmber,
+                        onSelect = onPacingSelected,
+                    )
+                    Text(
+                        if (uiState.pacing == GesturePacing.SUPERVISED) {
+                            "A 1.2-second pause gives you time to review each step."
+                        } else {
+                            "Gestures run 150 ms apart. Watch for unexpected actions."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                DividerInset()
+                SettingsLabel(
+                    title = "Emergency stop",
+                    detail = "Tap Stop on the floating controls or press Volume Down twice quickly.",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
+
+            SettingsGroup("Help and tools") {
+                SettingsLink(
+                    title = "Replay onboarding",
+                    detail = "Review permissions and setup.",
+                    icon = R.drawable.ic_drago_arrow_forward,
+                    onClick = onReplayOnboarding,
+                )
+                DividerInset()
+                SettingsLink(
+                    title = "Developer diagnostics",
+                    detail = if (diagnosticsExpanded) {
+                        "Hide diagnostics"
+                    } else {
+                        "Inspect activity, check safety rules and test device controls."
+                    },
+                    icon = R.drawable.ic_drago_gear,
+                    onClick = { diagnosticsExpanded = !diagnosticsExpanded },
+                    expanded = diagnosticsExpanded,
+                )
+            }
+            if (diagnosticsExpanded) {
+                developerDiagnosticsContent()
             }
         }
     }
-}
 
-@Composable
-private fun SettingsSection(
-    title: String,
-    content: @Composable () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall.copy(
-                letterSpacing = 1.4.sp,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = DragoTextSecondary,
-            modifier = Modifier.padding(start = 4.dp),
+    if (showConnection) {
+        AiConnectionSheet(
+            uiState = uiState,
+            geminiVoiceOnly = setupGeminiVoice,
+            onDismiss = { showConnection = false },
+            onSaveProvider = { mode, baseUrl, modelId ->
+                if (mode == BrainProviderMode.CLOUD_API) {
+                    onCloudBaseUrlChanged(baseUrl)
+                    onCloudModelIdChanged(modelId)
+                } else {
+                    onBaseUrlChanged(baseUrl)
+                    onModelIdChanged(modelId)
+                }
+                onProviderModeSelected(mode)
+            },
+            onSaveCloudApiKey = onSaveCloudApiKey,
+            onClearCloudApiKey = onClearCloudApiKey,
+            onTestCloudApi = onTestCloudApi,
+            onPingOllama = onPingOllama,
         )
-        content()
     }
 }
 
 @Composable
-private fun SettingsNavRow(
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.2.sp,
+            color = DragoTextSecondary,
+            modifier = Modifier.padding(start = 4.dp).semantics { heading() },
+        )
+        DragoGlassCard(content = content)
+    }
+}
+
+@Composable
+private fun DividerInset() {
+    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = HairlineRim)
+}
+
+@Composable
+private fun SettingsLink(
     title: String,
-    valueText: String,
+    detail: String,
+    @DrawableRes icon: Int,
     onClick: () -> Unit,
+    accent: Color = DragoTextSecondary,
+    expanded: Boolean = false,
+) {
+    val rotation by animateFloatAsState(if (expanded) 90f else 0f, label = "Settings disclosure")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            painterResource(icon),
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier
+                .size(36.dp)
+                .background(accent.copy(alpha = 0.1f), RoundedCornerShape(11.dp))
+                .padding(8.dp),
+        )
+        SettingsLabel(title, detail, Modifier.weight(1f))
+        Icon(
+            painterResource(R.drawable.ic_drago_chevron_right),
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(20.dp).rotate(rotation),
+        )
+    }
+}
+
+@Composable
+private fun SettingsSwitch(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    detail: String? = null,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-            color = DragoTextPrimary,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = valueText,
-            style = MaterialTheme.typography.bodyMedium,
-            color = DragoTextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Icon(
-            painter = painterResource(R.drawable.ic_drago_chevron_right),
-            contentDescription = null,
-            tint = DragoTextMuted,
-            modifier = Modifier.size(18.dp),
-        )
+        SettingsLabel(title, detail, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun SettingsLabel(title: String, detail: String?, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = DragoTextPrimary)
+        if (!detail.isNullOrBlank()) {
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = DragoTextSecondary)
+        }
     }
 }

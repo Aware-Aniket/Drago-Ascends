@@ -77,7 +77,7 @@ class ConfirmationModalView(
             RiskLevel.LOW -> "#22D3EE"
         }
         val titleText = TextView(context).apply {
-            text = "SAFETY PAUSE · ${decision.riskLevel.name} RISK"
+            text = context.getString(R.string.risk_label, decision.riskLevel.name)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(riskLabelColor))
@@ -88,7 +88,7 @@ class ConfirmationModalView(
 
         countdownChip = TextView(context).apply {
             val initialSec = ceil(timeoutMs / 1000.0).toInt().coerceAtLeast(1)
-            text = "${initialSec}s"
+            text = context.getString(R.string.seconds_remaining, initialSec)
             fontFeatureSettings = "tnum"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
@@ -133,7 +133,7 @@ class ConfirmationModalView(
 
         card.addView(
             TextView(context).apply {
-                text = "${decision.reason}\nSafetyGateEngine requires your approval."
+                text = decision.reason
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 setLineSpacing(2f * density, 1f)
                 setTextColor(Color.parseColor("#CBD5E1"))
@@ -149,7 +149,7 @@ class ConfirmationModalView(
 
         card.addView(
             TextView(context).apply {
-                text = "Auto-denies at 0s or on Volume Down ×2."
+                setText(R.string.confirmation_timeout)
                 fontFeatureSettings = "tnum"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 setTextColor(Color.parseColor("#94A3B8"))
@@ -171,7 +171,8 @@ class ConfirmationModalView(
         }
 
         val denyButton = TextView(context).apply {
-            text = "Deny (Safe)"
+            setText(R.string.deny)
+            minHeight = dp(48)
             contentDescription = "Deny action"
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -192,7 +193,8 @@ class ConfirmationModalView(
         buttonRow.addView(denyButton)
 
         val allowButton = TextView(context).apply {
-            text = "Allow Once"
+            setText(R.string.allow_once)
+            minHeight = dp(48)
             contentDescription = "Allow action once"
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -225,12 +227,12 @@ class ConfirmationModalView(
         timer = object : CountDownTimer(timeoutMs.coerceAtLeast(1000L), 50L) {
             override fun onTick(millisUntilFinished: Long) {
                 val secsLeft = ceil(millisUntilFinished / 1000.0).toInt().coerceAtLeast(1)
-                countdownChip.text = "${secsLeft}s"
+                countdownChip.text = context.getString(R.string.seconds_remaining, secsLeft)
                 progressBar.progress = millisUntilFinished.toInt().coerceIn(0, progressBar.max)
             }
 
             override fun onFinish() {
-                countdownChip.text = "0s"
+                countdownChip.text = context.getString(R.string.seconds_remaining, 0)
                 progressBar.progress = 0
                 resolveOnce(approved = false, reason = "Timed out after ${timeoutMs / 1000L}s (fail-closed)")
             }

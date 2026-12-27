@@ -2,6 +2,7 @@ package com.drago.ascends.runtime
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -32,6 +33,7 @@ import com.drago.ascends.core.model.SafetyDecision
 import com.drago.ascends.core.model.ScreenObservation
 import com.drago.ascends.core.model.ServerConfig
 import com.drago.ascends.core.security.ApiKeySecureStore
+import com.drago.ascends.core.security.credentialOrigin
 import com.drago.ascends.orchestrator.HybridPerceptionProvider
 import com.drago.ascends.orchestrator.MobileUseOrchestrator
 import com.drago.ascends.orchestrator.OrchestratorActionRunner
@@ -45,9 +47,11 @@ import com.drago.ascends.orchestrator.TraceLogger
 import com.drago.ascends.orchestrator.VisualSettlePort
 import com.drago.ascends.overlay.OverlayVisualState
 import com.drago.ascends.safety.GateExecutionResult
+import com.drago.ascends.safety.CredentialRedactor
 import com.drago.ascends.safety.SafetyContext
 import com.drago.ascends.safety.SafetyGateEngine
 import com.drago.ascends.service.MobileUseAccessibilityService
+import com.drago.ascends.service.QuickSettingsVoiceEntryActivity
 import com.drago.ascends.service.ScreenCaptureService
 import java.io.File
 import java.text.SimpleDateFormat
@@ -80,7 +84,7 @@ data class RuntimeSettingsSnapshot(
     val localModelId: String = ServerConfig.DEFAULT_MODEL_ID,
     val cloudBaseUrl: String = CloudApiPreset.DEFAULT.baseUrl,
     val cloudModelId: String = CloudApiPreset.DEFAULT.defaultModel,
-    val hasApiKey: Boolean = false,
+    val savedKeyOrigins: Set<String> = emptySet(),
     val pacing: GesturePacing = GesturePacing.SUPERVISED,
     val thinkEnabled: Boolean = false,
     val visionModeEnabled: Boolean = false,
@@ -93,7 +97,9 @@ data class RuntimeSettingsSnapshot(
     val continuousMidTaskMode: ContinuousMidTaskMode = ContinuousMidTaskMode.QUEUE,
     val onboardingCompleted: Boolean = false,
     val soundEffectsEnabled: Boolean = true,
-)
+) {
+    val hasApiKey: Boolean get() = credentialOrigin(cloudBaseUrl) in savedKeyOrigins
+}
 
 enum class HapticKind {
     TICK,
@@ -135,8 +141,10 @@ class AgentRuntimeHolder private constructor(context: Context) {
     @Volatile
     private var activeBrainMode: BrainProviderMode = BrainProviderMode.LOCAL_OLLAMA
 
+    private enum class OneShotVoiceTarget { TASK, LOOPBACK }
+
     @Volatile
-    private var routeNextVoiceTranscriptToOrchestrator: Boolean = false
+    private var nextVoiceTarget: OneShotVoiceTarget? = null
 
     @Volatile
     private var lastEmergencyStopElapsedMs: Long = 0L
@@ -163,7 +171,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
 
     val voiceEngine: LocalVoiceEngine = LocalVoiceEngine(
         context = appContext,
-        apiKeyProvider = { apiKeyStore.readApiKey() },
+        apiKeyProvider = { apiKeyStore.readApiKey(CloudApiPreset.GEMINI.baseUrl) },
         onPartialTranscript = ::handlePartialVoiceTranscript,
         onFatalListeningError = { err ->
             Log.w(TAG, "Background STT fatal error disabled continuous mode: $err")
@@ -187,7 +195,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
             override suspend fun startSession(config: OrchestratorConfig) {
                 activeBrainMode = config.providerMode
                 if (config.providerMode == BrainProviderMode.CLOUD_API) {
-                    val key = apiKeyStore.readApiKey()
+                    val key = apiKeyStore.readApiKey(config.cloudBaseUrl)
                     cloudBrain.startSession(
                         BrainSessionConfig(
                             baseUrl = config.cloudBaseUrl,
@@ -235,13 +243,9 @@ class AgentRuntimeHolder private constructor(context: Context) {
                 return if (service != null) {
                     service.safetyActionExecutor.executeChecked(action, context, dryRun = false)
                 } else {
-                    val decision = SafetyGateEngine.evaluate(action, context)
-                    when (decision) {
-                        is SafetyDecision.Block -> GateExecutionResult.Blocked(decision)
-                        is SafetyDecision.RequireConfirmation ->
-                            GateExecutionResult.Denied(decision, "Accessibility service not bound (fail-closed)")
-                        is SafetyDecision.Allow -> GateExecutionResult.Executed(decision, null, dryRun = true)
-                    }
+                    GateExecutionResult.Blocked(
+                        SafetyDecision.Block("Accessibility disconnected. Check access in Settings.", "SERVICE_UNBOUND"),
+                    )
                 }
             }
 
@@ -362,8 +366,10 @@ class AgentRuntimeHolder private constructor(context: Context) {
             orchestrator.state.collect { snap ->
                 if (snap.isRunning != lastObservedIsRunning) {
                     lastObservedIsRunning = snap.isRunning
-                    MobileUseAccessibilityService.instance?.overlayController
-                        ?.setExternalTouchWatchEnabled(snap.isRunning)
+                    MobileUseAccessibilityService.instance?.overlayController?.let { controls ->
+                        if (snap.isRunning) controls.showOverlays()
+                        controls.setExternalTouchWatchEnabled(snap.isRunning)
+                    }
                 }
                 if (snap.lastActionSummary != null && snap.lastActionSummary != lastRecordedActionSummary) {
                     lastRecordedActionSummary = snap.lastActionSummary
@@ -395,7 +401,18 @@ class AgentRuntimeHolder private constructor(context: Context) {
             }
         }
         runtimeScope.launch {
+            var lastPartial = ""
+            var wasContinuous = false
             voiceEngine.state.collect { vs ->
+                val controls = MobileUseAccessibilityService.instance?.overlayController
+                if (vs.continuousMode && !wasContinuous) controls?.showOverlays()
+                wasContinuous = vs.continuousMode
+                if (vs.partialTranscript != lastPartial) {
+                    lastPartial = vs.partialTranscript
+                    if (vs.continuousMode && lastPartial.isNotBlank() && !orchestrator.state.value.isRunning) {
+                        controls?.showCaptionIfAttached(CredentialRedactor.redact(lastPartial).take(80), durationMs = 1200L)
+                    }
+                }
                 val prevPhase = lastObservedVoicePhase
                 lastObservedVoicePhase = vs.phase
                 if (prevPhase == VoicePhase.LISTENING && vs.phase != VoicePhase.LISTENING) {
@@ -434,9 +451,9 @@ class AgentRuntimeHolder private constructor(context: Context) {
         }
         controller.onMicTapCallback = ::onControlPillMicTap
         controller.onMicMuteCallback = { muted ->
-            if (muted && voiceEngine.state.value.phase == VoicePhase.LISTENING) {
-                routeNextVoiceTranscriptToOrchestrator = false
-                voiceEngine.stopAll("Mic muted from Control Pill", disableContinuous = false)
+            if (muted) {
+                nextVoiceTarget = null
+                voiceEngine.stopAll("Mic muted from Control Pill", disableContinuous = true)
                 orchestrator.onListeningStopped()
             }
         }
@@ -476,7 +493,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
     fun setProviderMode(mode: BrainProviderMode) {
         _settings.update { it.copy(providerMode = mode) }
         prefs.edit().putString(KEY_PROVIDER_MODE, mode.name).apply()
-        Log.d(TAG, "Brain provider mode updated to ${mode.name} (hasApiKey=${apiKeyStore.hasApiKey()})")
+        Log.d(TAG, "Brain provider mode updated to ${mode.name}")
     }
 
     fun setLocalBaseUrl(value: String) {
@@ -499,15 +516,19 @@ class AgentRuntimeHolder private constructor(context: Context) {
         prefs.edit().putString(KEY_CLOUD_MODEL_ID, value).apply()
     }
 
-    fun saveApiKey(rawKey: String) {
-        apiKeyStore.saveApiKey(rawKey)
-        _settings.update { it.copy(hasApiKey = apiKeyStore.hasApiKey()) }
+    fun saveApiKey(baseUrl: String, rawKey: String): Boolean {
+        if (!apiKeyStore.saveApiKey(baseUrl, rawKey)) return false
+        _settings.update { it.copy(savedKeyOrigins = apiKeyStore.savedOrigins()) }
         voiceEngine.refreshCloudSttApiKeyStatus()
+        return true
     }
 
-    fun clearApiKey() {
-        apiKeyStore.clearApiKey()
-        _settings.update { it.copy(hasApiKey = false) }
+    fun clearApiKey(baseUrl: String) {
+        if (credentialOrigin(baseUrl) == credentialOrigin(CloudApiPreset.GEMINI.baseUrl) &&
+            voiceState.value.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API
+        ) setContinuousVoiceMode(false)
+        apiKeyStore.clearApiKey(baseUrl)
+        _settings.update { it.copy(savedKeyOrigins = apiKeyStore.savedOrigins()) }
         voiceEngine.refreshCloudSttApiKeyStatus()
     }
 
@@ -625,22 +646,25 @@ class AgentRuntimeHolder private constructor(context: Context) {
         val vs = voiceEngine.state.value
         if (vs.phase == VoicePhase.SPEAKING) {
             startVoiceOrBargeIn(useOrchestratorWhenIdle = true)
-        } else if (vs.continuousMode && (vs.phase == VoicePhase.LISTENING || vs.voskAudioStreamOpen)) {
+        } else if (vs.continuousMode) {
             voiceEngine.setContinuousMode(false)
             orchestrator.onListeningStopped()
-        } else if (vs.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING ||
-            vs.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API
-        ) {
-            setContinuousVoiceMode(true)
-        } else if (vs.phase == VoicePhase.THINKING) {
-            startVoiceOrBargeIn(useOrchestratorWhenIdle = true)
         } else {
-            startVoiceOrBargeIn(useOrchestratorWhenIdle = true)
+            // Hand off to a visible, private Activity before requesting microphone access.
+            val service = MobileUseAccessibilityService.instance ?: return
+            try {
+                service.startActivity(
+                    Intent(service, QuickSettingsVoiceEntryActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            } catch (e: RuntimeException) {
+                service.overlayController.showCaptionBanner("Open Drago Ascends to start voice", durationMs = 2000L)
+            }
         }
     }
 
     fun startVoiceOrBargeIn(useOrchestratorWhenIdle: Boolean = false) {
-        routeNextVoiceTranscriptToOrchestrator = useOrchestratorWhenIdle
+        nextVoiceTarget = if (useOrchestratorWhenIdle) OneShotVoiceTarget.TASK else OneShotVoiceTarget.LOOPBACK
         val phase = voiceEngine.state.value.phase
         orchestrator.onListeningStarted()
         if (phase == VoicePhase.SPEAKING || phase == VoicePhase.THINKING) {
@@ -651,7 +675,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
     }
 
     fun stopVoice(reason: String, disableContinuous: Boolean = false) {
-        routeNextVoiceTranscriptToOrchestrator = false
+        nextVoiceTarget = null
         voiceEngine.stopAll(reason, disableContinuous = disableContinuous)
     }
 
@@ -692,14 +716,23 @@ class AgentRuntimeHolder private constructor(context: Context) {
     }
 
     private fun handleFinalVoiceTranscript(transcript: String) {
-        val useOrchestrator = routeNextVoiceTranscriptToOrchestrator
-        routeNextVoiceTranscriptToOrchestrator = false
+        val target = nextVoiceTarget
+        nextVoiceTarget = null
         val classification = VoiceCommandClassifier.classify(transcript)
         if (classification is VoiceClassification.EmergencyStop) {
             triggerVoiceEmergencyStop(classification.matchedPhrase)
             return
         }
         orchestrator.onListeningStopped()
+        // A diagnostic transcript must never fall through to a live command, even when
+        // the dashboard is destroyed or another task starts while speech is in flight.
+        if (target == OneShotVoiceTarget.LOOPBACK) {
+            if (!orchestrator.state.value.isRunning && !voiceEngine.state.value.continuousMode) {
+                loopbackTranscriptHandler?.invoke(transcript)
+            }
+            return
+        }
+        if (target == null && !voiceEngine.state.value.continuousMode) return
         performHaptic(HapticKind.TICK)
         recordRecentActivity("Voice command", transcript, "USER")
         when {
@@ -715,16 +748,8 @@ class AgentRuntimeHolder private constructor(context: Context) {
                 }
             orchestrator.state.value.isRunning ->
                 orchestrator.steerTask(transcript)
-            useOrchestrator ->
+            else ->
                 orchestrator.onUserCommand(transcript, buildOrchestratorConfig())
-            else -> {
-                val handler = loopbackTranscriptHandler
-                if (handler != null) {
-                    handler(transcript)
-                } else {
-                    orchestrator.onUserCommand(transcript, buildOrchestratorConfig())
-                }
-            }
         }
     }
 
@@ -751,7 +776,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
         }
         lastEmergencyStopElapsedMs = now
         performHaptic(HapticKind.HEAVY_CLICK)
-        routeNextVoiceTranscriptToOrchestrator = false
+        nextVoiceTarget = null
         orchestrator.stopTask(source)
         voiceEngine.stopAll(source, disableContinuous = true)
         if (triggerServiceStop) {
@@ -816,7 +841,7 @@ class AgentRuntimeHolder private constructor(context: Context) {
             localModelId = localModel,
             cloudBaseUrl = cloudBase,
             cloudModelId = cloudModel,
-            hasApiKey = apiKeyStore.hasApiKey(),
+            savedKeyOrigins = apiKeyStore.savedOrigins(),
             pacing = pacing,
             speakReplies = speakReplies,
             continuousEngineMode = continuousEngineMode,

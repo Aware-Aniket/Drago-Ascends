@@ -67,7 +67,7 @@ class CloudOpenAiBrainTest {
     }
 
     @Test
-    fun sendsBearerHeaderEightToolsOpenAppJsonAndImageUrlGating() = runTest {
+    fun sendsBearerHeaderNineToolsOpenAppJsonAndImageUrlGating() = runTest {
         val server = MockWebServer()
         server.enqueue(
             MockResponse().setResponseCode(200)
@@ -162,6 +162,7 @@ class CloudOpenAiBrainTest {
             assertEquals("[Called tool: open_app]", (assistantRecord!!["content"] as JsonPrimitive).content)
             val latestUserContent = msgs2.last().jsonObject["content"]
             assertTrue("Expected text-only content under FLAG_SECURE, got $latestUserContent", latestUserContent is JsonPrimitive)
+            assertFalse(latestUserContent.toString().contains("Item 0"))
 
             val actions = events.filterIsInstance<BrainEvent.ActionProposed>().map { it.action }
             assertEquals(listOf(AgentAction.OpenApp("YouTube"), AgentAction.Done("Done")), actions)
@@ -210,6 +211,25 @@ class CloudOpenAiBrainTest {
     }
 
     @Test
+    fun interruptedStreamingResponsesNeverProposeAnAction() = runTest {
+        MockWebServer().use { server ->
+            val partial = """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"tap_node","arguments":"{\"node_id\":3}"}}]}}]}"""
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(partial + "\n"))
+            server.start()
+            val brain = CloudOpenAiBrain(logger = {})
+            val events = mutableListOf<BrainEvent>()
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                brain.events.collect { events += it }
+            }
+            brain.startSession(BrainSessionConfig(baseUrl = server.url("/v1").toString(), apiKey = "mock"))
+            brain.runTurn("Tap Wi-Fi", makeObservation(5))
+            testScheduler.runCurrent()
+            assertTrue(events.any { it is BrainEvent.Error })
+            assertTrue(events.none { it is BrainEvent.ActionProposed })
+        }
+    }
+
+    @Test
     fun neverLeaksApiKeyInErrorsOrTraceScrubber() = runTest {
         val secretKey = "sk-proj-TOPSECRET999888"
         val server = MockWebServer()
@@ -231,7 +251,8 @@ class CloudOpenAiBrainTest {
 
             val error = events.filterIsInstance<BrainEvent.Error>().single()
             assertFalse("API key leaked in BrainEvent.Error: ${error.message}", error.message.contains(secretKey))
-            assertTrue(error.message.contains("[REDACTED_KEY]"))
+            assertTrue(error.message.contains("401"))
+            assertFalse(error.message.contains("Incorrect API key provided"))
 
             val scrubbedTrace = TraceLogger.scrubSecretsAndMedia("err Bearer $secretKey key=AIzaSyAbCdEf123456")
             assertFalse(scrubbedTrace.contains(secretKey))
@@ -241,6 +262,56 @@ class CloudOpenAiBrainTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun rejectsUnencryptedOrAmbiguousRemoteEndpoints() {
+        listOf(
+            "http://api.example.com/v1",
+            "http://localhost.example.com/v1",
+            "http://127.0.0.1@remote.example/v1",
+            "https://name:password@example.com/v1",
+            "https://example.com/v1?key=private",
+            "https://example.com/v1#fragment",
+            "https://example.com/\r\nv1",
+            "https://example.com\\@remote.example/v1",
+        ).forEach { value ->
+            assertTrue(value, CloudOpenAiBrain.buildChatCompletionsUrl(value).isFailure)
+        }
+        assertTrue(CloudOpenAiBrain.buildChatCompletionsUrl("http://localhost:5000/v1").isSuccess)
+        assertTrue(CloudOpenAiBrain.buildChatCompletionsUrl("http://127.0.0.1:5000/v1").isSuccess)
+    }
+
+    @Test
+    fun validatesKeyBeforeBuildingHeadersAndDoesNotFollowRedirectsOrMistakeHtmlForSuccess() = runTest {
+        MockWebServer().use { server ->
+            server.start()
+            val endpoint = server.url("/v1").toString()
+            val brain = CloudOpenAiBrain(logger = {})
+            val badKey = "token\r\nInvalid: header"
+            val rejected = brain.testConnection(endpoint, "demo", badKey)
+            assertTrue(rejected.isFailure)
+            assertFalse(rejected.exceptionOrNull().toString().contains("token"))
+            assertEquals(0, server.requestCount)
+
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", server.url("/login")))
+            server.enqueue(MockResponse().setBody("<html>Sign in</html>"))
+            server.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"OK"}}]}"""))
+            val key = "AQ.mock.key-with_underscore"
+            assertTrue(brain.testConnection(endpoint, "demo", key).isFailure)
+            assertEquals(1, server.requestCount)
+            assertTrue(brain.testConnection(endpoint, "demo", key).isFailure)
+            assertTrue(brain.testConnection(endpoint, "demo", key).isSuccess)
+            assertEquals("Bearer $key", server.takeRequest().getHeader("Authorization"))
+        }
+    }
+
+    @Test
+    fun scrubsMultipleCredentialFormatsWithoutNeedingTheConfiguredKey() {
+        val keys = listOf("AQ.mock.part-1_2-", "AIzaFake_Test-", "gsk_Fake_Key", "sk-fake-key", "Bearer custom.token")
+        val result = CloudOpenAiBrain.scrubApiKey(keys.joinToString(", "), null)
+        assertEquals(List(keys.size) { "[REDACTED_KEY]" }.joinToString(", "), result)
+        assertFalse(BrainSessionConfig(apiKey = "private-value").toString().contains("private-value"))
     }
 
     @Test

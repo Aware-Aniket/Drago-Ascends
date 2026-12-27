@@ -459,7 +459,7 @@ class AnnotationCanvasView(
             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
         )
         val topInset = insets?.top ?: (28f * density).toInt()
-        val bottomInset = insets?.bottom ?: (24f * density).toInt()
+        val bottomInset = maxOf(insets?.bottom ?: 0, (36f * density).toInt())
 
         val outerMargin = (18f * density).toInt()
         val padH = (18f * density).toInt()

@@ -2,22 +2,22 @@ package com.drago.ascends.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Drago Design System — Locked Dark Palette
-val ObsidianVoid = Color(0xFF080A0F)
-val GlassSurface = Color(0xFF10131B)
-val GlassElevated = Color(0xFF151A25)
-val HairlineRim = Color(0xFF252B3B)
-val MoltenAmber = Color(0xFFF59E0B)
-val MoltenAmberBright = Color(0xFFFBBF24)
-val AstralCyan = Color(0xFF22D3EE)
+// Dark steel surfaces and warm highlights from the dragon illustrations.
+val ObsidianVoid = Color(0xFF0A0B0F)
+val GlassSurface = Color(0xFF13161E)
+val GlassElevated = Color(0xFF1A1E29)
+val HairlineRim = Color(0xFF303646)
+val MoltenAmber = Color(0xFFFFB345)
+val MoltenAmberBright = Color(0xFFFFCC76)
+val AstralCyan = Color(0xFF60DEEF)
 val EmeraldAct = Color(0xFF34D399)
 val AmethystThink = Color(0xFFA78BFA)
 val CrimsonStop = Color(0xFFEF4444)
-val CrimsonSoft = Color(0xFFF87171)
+val CrimsonSoft = Color(0xFFFF8E8E)
 
 val DragoTextPrimary = Color(0xFFF8FAFC)
-val DragoTextSecondary = Color(0xFF94A3B8)
-val DragoTextMuted = Color(0xFF64748B)
+val DragoTextSecondary = Color(0xFFB4BBCB)
+val DragoTextMuted = Color(0xFF909BAC)
 
 // Semantic status containers matching the obsidian palette
 val StatusOkContainerDark = Color(0xFF0E2A24)
@@ -31,14 +31,3 @@ val StatusWarnDotDark = MoltenAmber
 val StatusErrorContainerDark = Color(0xFF2E1215)
 val StatusErrorOnContainerDark = Color(0xFFFCA5A5)
 val StatusErrorDotDark = CrimsonStop
-
-// Keep light-name aliases pointed to dark tokens so legacy cards stay cohesive.
-val StatusOkContainerLight = StatusOkContainerDark
-val StatusOkOnContainerLight = StatusOkOnContainerDark
-val StatusOkDotLight = StatusOkDotDark
-val StatusWarnContainerLight = StatusWarnContainerDark
-val StatusWarnOnContainerLight = StatusWarnOnContainerDark
-val StatusWarnDotLight = StatusWarnDotDark
-val StatusErrorContainerLight = StatusErrorContainerDark
-val StatusErrorOnContainerLight = StatusErrorOnContainerDark
-val StatusErrorDotLight = StatusErrorDotDark

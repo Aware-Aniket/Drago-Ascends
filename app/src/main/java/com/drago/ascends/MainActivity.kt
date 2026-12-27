@@ -21,6 +21,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drago.ascends.overlay.OverlayController
 import com.drago.ascends.service.MobileUseAccessibilityService
 import com.drago.ascends.service.QuickSettingsTileService
+import com.drago.ascends.service.QuickSettingsVoiceService
 import com.drago.ascends.service.ScreenCaptureService
 import com.drago.ascends.ui.DashboardScreen
 import com.drago.ascends.ui.DashboardViewModel
@@ -47,7 +49,9 @@ class MainActivity : ComponentActivity() {
     private val viewModel: DashboardViewModel by viewModels()
     private var qsTileStatus by mutableStateOf<String?>(null)
     private var soundPool: SoundPool? = null
+    @Volatile
     private var chainBreakSoundId: Int = 0
+    @Volatile
     private var chainBreakLoaded: Boolean = false
 
     private val requestAudioPermission = registerForActivityResult(
@@ -77,8 +81,12 @@ class MainActivity : ComponentActivity() {
                 putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
             }
-            ContextCompat.startForegroundService(this, startIntent)
-            Log.d("MediaProj", "Forwarded single-use MediaProjection consent to ScreenCaptureService")
+            try {
+                ContextCompat.startForegroundService(this, startIntent)
+            } catch (e: RuntimeException) {
+                Log.w("MediaProj", "Could not start screen capture", e)
+                Toast.makeText(this, "Could not start screen sharing. Try again from Home.", Toast.LENGTH_LONG).show()
+            }
         } else {
             Log.d("MediaProj", "MediaProjection consent cancelled (resultCode=${result.resultCode})")
         }
@@ -86,7 +94,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val darkBars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = darkBars, navigationBarStyle = darkBars)
         if (viewModel.uiState.value.flagSecureDemoEnabled) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
@@ -127,7 +136,6 @@ class MainActivity : ComponentActivity() {
                     onProviderModeSelected = viewModel::onProviderModeSelected,
                     onCloudBaseUrlChanged = viewModel::onCloudBaseUrlChanged,
                     onCloudModelIdChanged = viewModel::onCloudModelIdChanged,
-                    onApplyCloudPreset = viewModel::applyCloudPreset,
                     onSaveCloudApiKey = viewModel::saveCloudApiKey,
                     onClearCloudApiKey = viewModel::clearCloudApiKey,
                     onTestCloudApi = viewModel::testCloudApiConnection,
@@ -206,12 +214,6 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(OverlayController.EXTRA_OPEN_TEXT_COMMAND_SHEET, false) == true) {
             intent.removeExtra(OverlayController.EXTRA_OPEN_TEXT_COMMAND_SHEET)
             viewModel.openTextCommandSheet()
-            Log.d(TAG, "Opened placeholder Text-Command sheet from overlay pill")
-        }
-        if (intent?.getBooleanExtra(OverlayController.EXTRA_START_VOICE_COMMAND, false) == true) {
-            intent.removeExtra(OverlayController.EXTRA_START_VOICE_COMMAND)
-            Log.d(TAG, "Triggered voice command from overlay pill fallback intent")
-            startVoiceIfPermitted(useOrchestratorWhenIdle = true)
         }
     }
 
@@ -298,7 +300,15 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            viewModel.setContinuousVoiceMode(true)
+            if (!MobileUseAccessibilityService.isConnected.value) {
+                Toast.makeText(this, "Connect Accessibility before starting voice.", Toast.LENGTH_LONG).show()
+                return
+            }
+            try {
+                QuickSettingsVoiceService.startFromVisibleActivity(this)
+            } catch (e: RuntimeException) {
+                Toast.makeText(this, "Could not start listening. Check microphone access.", Toast.LENGTH_LONG).show()
+            }
         } else {
             Log.d(TAG, "Requesting RECORD_AUDIO before enabling continuous voice mode")
             requestAudioPermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -377,6 +387,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        soundPool?.setOnLoadCompleteListener(null)
         soundPool?.release()
         soundPool = null
         chainBreakLoaded = false
@@ -415,9 +426,7 @@ class MainActivity : ComponentActivity() {
         val pool = soundPool ?: return
         if (!chainBreakLoaded || chainBreakSoundId == 0) return
         try {
-            hasPlayedChainBreakThisLaunch = true
-            pool.play(chainBreakSoundId, 0.85f, 0.85f, 1, 0, 1.0f)
-            Log.d(TAG, "Chain-break SFX played (once per app launch)")
+            hasPlayedChainBreakThisLaunch = pool.play(chainBreakSoundId, 0.85f, 0.85f, 1, 0, 1.0f) != 0
         } catch (e: Exception) {
             Log.w(TAG, "SoundPool play skipped: ${e.message}")
         }

@@ -1,6 +1,7 @@
 package com.drago.ascends
 
 import com.drago.ascends.core.network.OllamaHealthClient
+import com.drago.ascends.brain.laptop.LaptopOllamaBrain
 import com.drago.ascends.core.network.OllamaPingResult
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
@@ -31,9 +32,22 @@ class OllamaHealthClientTest {
             OllamaHealthClient.buildTagsUrl("  http://127.0.0.1:11434/v1/  ").getOrThrow().toString(),
         )
         assertEquals(
-            "http://192.168.1.42:11434/api/tags",
-            OllamaHealthClient.buildTagsUrl("http://192.168.1.42:11434/v1?foo=bar#baz").getOrThrow().toString(),
+            "https://192.168.1.42:11434/api/tags",
+            OllamaHealthClient.buildTagsUrl("https://192.168.1.42:11434/v1?foo=bar#baz").getOrThrow().toString(),
         )
+    }
+
+    @Test
+    fun probeAndChatUseTheSameTransportAndPrefix() {
+        listOf("http://192.168.1.42:11434", "http://localhost.evil", "https://user:private@host").forEach {
+            assertTrue(OllamaHealthClient.buildTagsUrl(it).isFailure)
+            assertTrue(LaptopOllamaBrain.buildChatUrl(it).isFailure)
+        }
+        val base = "https://server.example/prefix"
+        listOf("", "/v1", "/api/tags/", "/api/chat").forEach { suffix ->
+            assertEquals("$base/api/tags", OllamaHealthClient.buildTagsUrl(base + suffix).getOrThrow().toString())
+            assertEquals("$base/api/chat", LaptopOllamaBrain.buildChatUrl(base + suffix).getOrThrow().toString())
+        }
     }
 
     @Test

@@ -567,7 +567,8 @@ class LocalVoiceEngine(
                         }
                     }
 
-                    @Deprecated("Deprecated in Java")
+                    // The platform still requires this callback on UtteranceProgressListener.
+                    @Suppress("OVERRIDE_DEPRECATION")
                     override fun onError(utteranceId: String?) {
                         handleTtsError(utteranceId)
                     }
@@ -857,7 +858,7 @@ class LocalVoiceEngine(
 
     private fun handleVoskFinal(transcript: String) {
         runOnMain {
-            if (destroyed) return@runOnMain
+            if (destroyed || !_state.value.continuousMode) return@runOnMain
             _state.update { current ->
                 current.copy(
                     phase = if (current.continuousMode && voskEngine.isRunning) VoicePhase.LISTENING else VoicePhase.IDLE,
@@ -1104,7 +1105,7 @@ class LocalVoiceEngine(
                 }
                 return
             }
-            Log.d(TAG, "STT final transcript (offline=$usingOfflineInstance): \"$transcript\"")
+            Log.d(TAG, "STT result received (offline=$usingOfflineInstance)")
             _state.update {
                 it.copy(
                     phase = VoicePhase.IDLE,

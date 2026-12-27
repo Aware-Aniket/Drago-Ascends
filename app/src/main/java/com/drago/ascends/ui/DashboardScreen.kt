@@ -1,21 +1,16 @@
 package com.drago.ascends.ui
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,12 +28,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -48,15 +47,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -64,33 +63,32 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,14 +102,17 @@ import com.drago.ascends.audio.VoiceState
 import com.drago.ascends.audio.VoskModelStatus
 import com.drago.ascends.capture.CaptureServiceState
 import com.drago.ascends.capture.ScreenCaptureState
+import com.drago.ascends.core.model.AgentAction
 import com.drago.ascends.core.model.BrainProviderMode
-import com.drago.ascends.core.model.CloudApiPreset
 import com.drago.ascends.core.model.GesturePacing
-import com.drago.ascends.core.model.ServerConfig
-import com.drago.ascends.core.network.OllamaPingResult
+import com.drago.ascends.core.model.SafetyDecision
+import com.drago.ascends.core.model.ScreenObservation
+import com.drago.ascends.core.model.UiNodeSnapshot
 import com.drago.ascends.orchestrator.OrchestratorState
 import com.drago.ascends.overlay.OverlayVisualState
-import com.drago.ascends.runtime.ActivityEntry
+import com.drago.ascends.safety.CredentialRedactor
+import com.drago.ascends.safety.SafetyContext
+import com.drago.ascends.safety.SafetyGateEngine
 import com.drago.ascends.ui.theme.AmethystThink
 import com.drago.ascends.ui.theme.AstralCyan
 import com.drago.ascends.ui.theme.CrimsonSoft
@@ -125,10 +126,7 @@ import com.drago.ascends.ui.theme.GlassSurface
 import com.drago.ascends.ui.theme.HairlineRim
 import com.drago.ascends.ui.theme.LocalStatusPalette
 import com.drago.ascends.ui.theme.MoltenAmber
-import com.drago.ascends.ui.theme.MoltenAmberBright
 import com.drago.ascends.ui.theme.ObsidianVoid
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -142,14 +140,13 @@ fun DashboardScreen(
     onAddQuickSettingsTile: () -> Unit = {},
     onBaseUrlChanged: (String) -> Unit,
     onModelIdChanged: (String) -> Unit,
-    onPingOllama: () -> Unit,
+    onPingOllama: (String, String) -> Unit,
     onProviderModeSelected: (BrainProviderMode) -> Unit,
     onCloudBaseUrlChanged: (String) -> Unit,
     onCloudModelIdChanged: (String) -> Unit,
-    onApplyCloudPreset: (CloudApiPreset) -> Unit,
-    onSaveCloudApiKey: (String) -> Unit,
-    onClearCloudApiKey: () -> Unit,
-    onTestCloudApi: (String) -> Unit,
+    onSaveCloudApiKey: (String, String) -> Boolean,
+    onClearCloudApiKey: (String) -> Unit,
+    onTestCloudApi: (String, String, String) -> Unit,
     onPacingSelected: (GesturePacing) -> Unit,
     onDumpPrunedTree: () -> Unit,
     onSelfTapTargetClicked: () -> Unit,
@@ -212,731 +209,302 @@ fun DashboardScreen(
     onPlayChainBreakSfx: () -> Unit = {},
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var isAwakening by remember { mutableStateOf(false) }
-    var awakeningJob by remember { mutableStateOf<Job?>(null) }
-    val awakeningAnim = remember { Animatable(0f) }
-    val uiScope = rememberCoroutineScope()
-    var homePromptDraft by rememberSaveable { mutableStateOf("") }
+    var openProvider by rememberSaveable { mutableStateOf(false) }
+    var openGeminiVoice by rememberSaveable { mutableStateOf(false) }
+    var handledPrompt by rememberSaveable { mutableStateOf(0) }
+    var homeDraft by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+
+    fun openSettings(provider: Boolean, geminiVoice: Boolean = false) {
+        focus.clearFocus()
+        openProvider = provider
+        openGeminiVoice = geminiVoice
+        showSettings = true
+    }
 
     LaunchedEffect(uiState.expandDiagnosticsNonce) {
-        if (uiState.expandDiagnosticsNonce > 0) {
-            showSettings = true
-        }
-    }
-
-    // Clear Home awakening state whenever the floating pill STOP or hardware kill switch fires.
-    LaunchedEffect(uiState.overlayLab.stopCount) {
-        if (uiState.overlayLab.stopCount > 0 && isAwakening) {
-            awakeningJob?.cancel()
-            awakeningJob = null
-            isAwakening = false
-            awakeningAnim.snapTo(0f)
-            android.util.Log.d("MobileUse", "Home cleared awakening on external STOP #${uiState.overlayLab.stopCount}")
-        }
-    }
-
-    val snap = uiState.orchestrator.snapshot
-    val voice = uiState.voiceLoopback.voice
-    val isVoiceLive = voice.continuousMode || voice.phase == VoicePhase.LISTENING || voice.voskAudioStreamOpen
-    val isActiveSession = isVoiceLive || snap.isRunning || snap.state == OrchestratorState.PAUSED_USER_OVERRIDE
-
-    val (statusLabel, statusColor) = when {
-        isAwakening -> "Awakening" to AstralCyan
-        snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> "Paused" to MoltenAmber
-        snap.state == OrchestratorState.AWAITING_CONFIRMATION -> "Paused" to MoltenAmber
-        snap.state == OrchestratorState.EXECUTING -> "Acting" to EmeraldAct
-        snap.state == OrchestratorState.OBSERVING || snap.state == OrchestratorState.THINKING -> "Thinking" to AmethystThink
-        snap.state == OrchestratorState.ERROR -> "Stopped" to CrimsonStop
-        isVoiceLive -> "Listening" to AstralCyan
-        else -> "Ready" to EmeraldAct
-    }
-
-    fun stopEverything(reason: String) {
-        awakeningJob?.cancel()
-        awakeningJob = null
-        isAwakening = false
-        uiScope.launch { awakeningAnim.snapTo(0f) }
-        android.util.Log.d("MobileUse", "Home STOP fired: $reason")
-        onStopOrchestratorTask()
-    }
-
-    fun triggerUnleash() {
-        if (isAwakening || isVoiceLive || snap.isRunning) {
-            stopEverything("Hero tap while active/awakening")
-            return
-        }
-        // MainActivity enforces strict once-per-app-launch gating for chain-break SFX.
-        onPlayChainBreakSfx()
-        // Start continuous voice IMMEDIATELY without blocking on animation!
-        onContinuousVoiceModeToggled(true)
-        isAwakening = true
-        awakeningJob?.cancel()
-        awakeningJob = uiScope.launch {
-            awakeningAnim.snapTo(0f)
-            awakeningAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-            )
-            isAwakening = false
-            awakeningJob = null
-        }
+        val nonce = uiState.expandDiagnosticsNonce
+        if (nonce > 0 && nonce != handledPrompt) openSettings(provider = true, geminiVoice = true)
+        handledPrompt = nonce
     }
 
     if (!uiState.onboardingCompleted) {
         OnboardingScreen(
             uiState = uiState,
-            onRequestAudioPermission = onRequestAudioPermission,
+            onRequestAudioPermission = if (uiState.audioPermissionDeniedOnce) onOpenAppSettings else onRequestAudioPermission,
             onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-            onContinue = onCompleteOnboarding,
-            onSkip = onCompleteOnboarding,
+            onConnect = {
+                openSettings(provider = true)
+                onCompleteOnboarding()
+            },
+            onSkip = {
+                showSettings = false
+                onCompleteOnboarding()
+            },
         )
         return
+    }
+
+    BackHandler(enabled = showSettings) { showSettings = false }
+
+    val snap = uiState.orchestrator.snapshot
+    val voice = uiState.voiceLoopback.voice
+    val voiceActive = voice.continuousMode || voice.voskAudioStreamOpen || voice.phase == VoicePhase.LISTENING
+    val active = voiceActive || voice.phase == VoicePhase.SPEAKING || snap.isRunning ||
+        snap.state == OrchestratorState.PAUSED_USER_OVERRIDE
+    val bound = uiState.accessibilityEnabled && uiState.diagnostic.serviceBound
+    val keyMissing = uiState.providerMode == BrainProviderMode.CLOUD_API && !uiState.hasApiKey
+    val (statusLabel, statusColor) = when {
+        snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> "Paused" to MoltenAmber
+        snap.state == OrchestratorState.AWAITING_CONFIRMATION -> "Confirm" to MoltenAmber
+        snap.state == OrchestratorState.EXECUTING -> "Acting" to EmeraldAct
+        snap.isRunning -> "Thinking" to AmethystThink
+        voice.phase == VoicePhase.SPEAKING -> "Speaking" to AstralCyan
+        voice.cloudSttTranscribing -> "Transcribing" to AstralCyan
+        voiceActive && voice.phase != VoicePhase.LISTENING && !voice.voskAudioStreamOpen -> "Starting" to AstralCyan
+        voiceActive -> "Listening" to AstralCyan
+        !bound || keyMissing -> "Setup" to MoltenAmber
+        snap.state == OrchestratorState.ERROR || voice.phase == VoicePhase.ERROR -> "Stopped" to CrimsonSoft
+        else -> "Idle" to EmeraldAct
+    }
+
+    // A missing prerequisite never discards a command or sends it on return from Settings.
+    fun canRun(): Boolean {
+        focus.clearFocus()
+        when {
+            !bound -> onOpenAccessibilitySettings()
+            keyMissing -> openSettings(provider = true)
+            else -> return true
+        }
+        return false
     }
 
     AnimatedContent(
         targetState = showSettings,
         transitionSpec = {
             if (targetState) {
-                // Opening Settings: slide in from right (+20%) + fade in (240 ms)
-                (slideInHorizontally(
-                    initialOffsetX = { fullWidth -> (fullWidth * 0.20f).toInt() },
-                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                ) + fadeIn(animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing))) togetherWith
-                    fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing))
+                (slideInHorizontally(tween(220)) { it / 6 } + fadeIn(tween(220))) togetherWith fadeOut(tween(120))
             } else {
-                // Closing Settings: slide out to right (+20%) + fade out (200 ms)
-                fadeIn(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)) togetherWith
-                    (slideOutHorizontally(
-                        targetOffsetX = { fullWidth -> (fullWidth * 0.20f).toInt() },
-                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                    ) + fadeOut(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)))
+                fadeIn(tween(180)) togetherWith (slideOutHorizontally(tween(180)) { it / 6 } + fadeOut(tween(180)))
             }
         },
         label = "settingsNav",
     ) { inSettings ->
-    if (inSettings) {
-        DragoSettingsScreen(
-            uiState = uiState,
-            statusLabel = statusLabel,
-            statusColor = statusColor,
-            qsTileStatus = qsTileStatus,
-            onBack = { showSettings = false },
-            onProviderModeSelected = onProviderModeSelected,
-            onCloudBaseUrlChanged = onCloudBaseUrlChanged,
-            onCloudModelIdChanged = onCloudModelIdChanged,
-            onApplyCloudPreset = onApplyCloudPreset,
-            onSaveCloudApiKey = onSaveCloudApiKey,
-            onClearCloudApiKey = onClearCloudApiKey,
-            onTestCloudApi = onTestCloudApi,
-            onContinuousEngineModeSelected = onContinuousEngineModeSelected,
-            onOrchestratorSpeakToggled = onOrchestratorSpeakToggled,
-            onSoundEffectsToggled = onSoundEffectsToggled,
-            onContinuousMidTaskModeSelected = onContinuousMidTaskModeSelected,
-            onPacingSelected = onPacingSelected,
-            onAddQuickSettingsTile = onAddQuickSettingsTile,
-            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-            onReplayOnboarding = {
-                showSettings = false
-                onReplayOnboarding()
-            },
-            developerDiagnosticsContent = {
-                PermissionsStatusCard(
-                    uiState = uiState,
-                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                    onRequestAudioPermission = onRequestAudioPermission,
-                    onRequestNotificationsPermission = onRequestNotificationsPermission,
-                    onOpenAppSettings = onOpenAppSettings,
-                    qsTileStatus = qsTileStatus,
-                    onAddQuickSettingsTile = onAddQuickSettingsTile,
-                )
-
-                BrainProviderCard(
-                    uiState = uiState,
-                    onModeSelected = onProviderModeSelected,
-                    onCloudBaseUrlChanged = onCloudBaseUrlChanged,
-                    onCloudModelIdChanged = onCloudModelIdChanged,
-                    onApplyPreset = onApplyCloudPreset,
-                    onSaveApiKey = onSaveCloudApiKey,
-                    onClearApiKey = onClearCloudApiKey,
-                    onTestApi = onTestCloudApi,
-                )
-
-                Phase7OrchestratorCard(
-                    state = uiState.orchestrator,
-                    voiceState = uiState.voiceLoopback.voice,
-                    continuousVoiceMode = uiState.voiceLoopback.voice.continuousMode,
-                    sttSuppressedForTts = uiState.voiceLoopback.voice.suppressedForTts,
-                    pacingMs = uiState.pacing.delayMs,
-                    onGoalChanged = onOrchestratorGoalChanged,
-                    onThinkToggled = onOrchestratorThinkToggled,
-                    onVisionToggled = onOrchestratorVisionToggled,
-                    onSpeakToggled = onOrchestratorSpeakToggled,
-                    onContinuousVoiceModeToggled = onContinuousVoiceModeToggled,
-                    onContinuousEngineModeSelected = onContinuousEngineModeSelected,
-                    onCloudSttModelIdChanged = onCloudSttModelIdChanged,
-                    onVadSensitivitySelected = onVadSensitivitySelected,
-                    onVoskSpeechGateToggled = onVoskSpeechGateToggled,
-                    onContinuousMidTaskModeSelected = onContinuousMidTaskModeSelected,
-                    onOpenDiagnosticsForApiKey = onOpenDiagnosticsForApiKey,
-                    onDownloadVoskModel = onDownloadVoskModel,
-                    onClearQueue = onClearOrchestratorQueue,
-                    onStartTask = onStartOrchestratorTask,
-                    onStopTask = onStopOrchestratorTask,
-                    onSpeakOrSteer = onOrchestratorSpeakOrSteer,
-                    onOpenTextCommandSheet = onOpenTextCommandSheet,
-                    onViewLatestTrace = onViewLatestTrace,
-                    onClearTraces = onClearTraces,
-                )
-
-                Phase6SafetyGateLabCard(
-                    state = uiState.safetyLab,
-                    onTestAllow = onTestSafetyAllow,
-                    onTestBlockPassword = onTestSafetyBlockPassword,
-                    onTestBlockUpi = onTestSafetyBlockUpi,
-                    onTestAmberModal = onTestSafetyAmberModal,
-                    onTestSanitizer = onTestPromptSanitizer,
-                )
-
-                Phase5VoiceLoopbackCard(
-                    state = uiState.voiceLoopback,
-                    onSpeakOrBargeIn = onSpeakOrBargeIn,
-                    onStopVoiceLoopback = onStopVoiceLoopback,
-                    onTestSpokenReply = onTestSpokenReply,
-                    onOpenTextCommandSheet = onOpenTextCommandSheet,
-                    onPreferOfflineSttToggled = onPreferOfflineSttToggled,
-                    onTtsMutedToggled = onTtsMutedToggled,
-                )
-
-                Phase4BenchmarkCard(
-                    state = uiState.benchmark,
-                    baseUrl = uiState.baseUrl,
-                    modelId = uiState.modelId,
-                    onThinkToggled = onBenchmarkThinkToggled,
-                    onVisionToggled = onBenchmarkVisionToggled,
-                    onSparseToggled = onBenchmarkSparseToggled,
-                    onGoalChanged = onBenchmarkGoalChanged,
-                    onRun = onRunBenchmark,
-                    onCancel = onCancelBenchmark,
-                )
-
-                Phase3VisionTestCard(
-                    state = uiState.visionCapture,
-                    flagSecureDemoEnabled = uiState.flagSecureDemoEnabled,
-                    onStartCapture = onStartScreenCapture,
-                    onStopCapture = onStopScreenCapture,
-                    onFlagSecureDemoToggled = onFlagSecureDemoToggled,
-                )
-
-                Phase2OverlayLabCard(
-                    state = uiState.overlayLab,
-                    onToggleOverlays = onToggleOverlays,
-                    onShowTestCircle = onShowTestCircle,
-                    onShowTestArrow = onShowTestArrow,
-                    onShowTestTapRipple = onShowTestTapRipple,
-                    onShowTestCaption = onShowTestCaption,
-                    onClearAnnotations = onClearOverlayAnnotations,
-                    onToggleMicMute = onToggleOverlayMicMute,
-                    onSetVisualState = onSetOverlayVisualState,
-                    onOpenTextCommandSheet = onOpenTextCommandSheet,
-                )
-
-                Phase1DiagnosticCard(
-                    state = uiState.diagnostic,
-                    onDumpPrunedTree = onDumpPrunedTree,
-                    onSelfTapTargetClicked = onSelfTapTargetClicked,
-                    onTestSelfTap = onTestSelfTap,
-                    onResetStuckTouch = onResetStuckTouch,
-                )
-
-                LaptopServerCard(
-                    uiState = uiState,
-                    onBaseUrlChanged = onBaseUrlChanged,
-                    onModelIdChanged = onModelIdChanged,
-                    onPingOllama = onPingOllama,
-                )
-
-                GesturePacingCard(
-                    selectedPacing = uiState.pacing,
-                    onPacingSelected = onPacingSelected,
-                )
-            },
-        )
-    } else {
-        // --- DRAGO HOME (States A: Idle, B: Awakening, C: Active Listening/Acting) ---
-        val heroMode = when {
-            isAwakening -> DragoHeroMode.AWAKENING
-            isActiveSession -> DragoHeroMode.ACTIVE
-            else -> DragoHeroMode.IDLE
-        }
-        val privacyText = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-            "Cloud API mode · Auto-pauses on UPI"
-        } else {
-            "Private local mode · Auto-pauses on UPI"
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(ObsidianVoid)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            DragoHeaderBar(
-                title = "Drago Ascends",
+        if (inSettings) {
+            DragoSettingsScreen(
+                uiState = uiState,
+                initiallyOpenProvider = openProvider,
+                initiallyGeminiVoice = openGeminiVoice,
+                onBaseUrlChanged = onBaseUrlChanged,
+                onModelIdChanged = onModelIdChanged,
+                onPingOllama = onPingOllama,
                 statusLabel = statusLabel,
                 statusColor = statusColor,
-                onSettingsClick = { showSettings = true },
-            )
-
-            // Center hero stage + state copy + timeline (State C)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                DragoRuneHero(
-                    mode = heroMode,
-                    accentColor = statusColor,
-                    awakeningProgress = awakeningAnim.value,
-                    onTap = { triggerUnleash() },
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                when (heroMode) {
-                    DragoHeroMode.IDLE -> {
-                        Text(
-                            text = "Tap to Unleash",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp),
-                            color = DragoTextPrimary,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        val idleSub = when {
-                            voice.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING &&
-                                voice.voskModelStatus == VoskModelStatus.DOWNLOADING ->
-                                "Downloading Vosk model (${voice.voskDownloadProgress}%)"
-                            voice.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API &&
-                                !voice.cloudSttHasApiKey ->
-                                "Add API key in Settings or switch to Local Vosk"
-                            else -> "Hands-free ready"
-                        }
-                        Text(
-                            text = idleSub,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = DragoTextSecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        DragoPrivacyPill(text = privacyText)
-                    }
-
-                    DragoHeroMode.AWAKENING -> {
-                        Text(
-                            text = "Unleashing...",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp),
-                            color = DragoTextPrimary,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        val startMsg = when (voice.continuousEngineMode) {
-                            ContinuousEngineMode.VOSK_STREAMING -> "Starting offline Vosk stream"
-                            ContinuousEngineMode.CLOUD_STT_API -> "Starting API Voice stream"
-                            ContinuousEngineMode.ANDROID_STT -> "Starting hands-free Android STT"
-                        }
-                        Text(
-                            text = startMsg,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = DragoTextSecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        DragoPrivacyPill(
-                            text = privacyText,
-                            accentColor = EmeraldAct,
-                            borderColor = EmeraldAct.copy(alpha = 0.45f),
-                            containerColor = EmeraldAct.copy(alpha = 0.10f),
-                        )
-                    }
-
-                    DragoHeroMode.ACTIVE -> {
-                        val headline = when {
-                            snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> "You have control"
-                            snap.state == OrchestratorState.AWAITING_CONFIRMATION -> "Awaiting approval"
-                            !snap.activeGoal.isNullOrBlank() && snap.isRunning -> snap.activeGoal
-                            voice.partialTranscript.isNotBlank() -> voice.partialTranscript
-                            else -> "Listening for command"
-                        }
-                        Text(
-                            text = headline,
-                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 25.sp),
-                            color = DragoTextPrimary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = if (snap.state == OrchestratorState.PAUSED_USER_OVERRIDE) {
-                                "Stopped — you have control"
-                            } else {
-                                "Say \"stop\" anytime · Vol-Down ×2 kill switch"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = DragoTextSecondary,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.height(18.dp))
-
-                        // Step Timeline Card (matches 105800224_1798251683798876.png) with smooth height transitions.
-                        DragoGlassCard(modifier = Modifier.animateContentSize(animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))) {
-                            val completed = uiState.orchestrator.recentActivity.take(2)
-                            if (completed.isEmpty() && !snap.isRunning) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .border(2.dp, AstralCyan, CircleShape),
-                                    )
-                                    Text(
-                                        text = "Speak a command or type below",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = DragoTextPrimary,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = "Live",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = AstralCyan,
-                                    )
-                                }
-                            } else {
-                                completed.forEachIndexed { idx, entry ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 13.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(if (entry.kind == "ERROR") CrimsonStop else EmeraldAct),
-                                        )
-                                        Text(
-                                            text = entry.title,
-                                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
-                                            color = DragoTextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = entry.timestampLabel,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = DragoTextSecondary,
-                                        )
-                                    }
-                                    if (idx < completed.lastIndex || snap.isRunning) {
-                                        HorizontalDivider(thickness = 1.dp, color = HairlineRim)
-                                    }
-                                }
-                                if (snap.isRunning) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 13.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        DragoActiveStepRing(color = AstralCyan, size = 14.dp)
-                                        Text(
-                                            text = snap.lastActionSummary ?: "Observing screen…",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                                            color = DragoTextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = "Step ${snap.stepIndex.coerceAtLeast(1)}/${snap.maxSteps}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = AstralCyan,
-                                        )
-                                    }
-                                    HorizontalDivider(thickness = 1.dp, color = HairlineRim)
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        DragoDashedCircle(color = DragoTextMuted, size = 13.dp)
-                                        Text(
-                                            text = "Verifying next action…",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = DragoTextMuted,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Bottom chrome matching reference specs A, B, and C.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (heroMode == DragoHeroMode.ACTIVE) {
-                    Text(
-                        text = "${voice.continuousEngineMode.shortLabel} · ${if (voice.voskAudioStreamOpen || voice.continuousMode) "Live" else "Standby"} · Queue ${snap.commandQueueCount}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DragoTextSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
+                qsTileStatus = qsTileStatus,
+                onBack = { showSettings = false },
+                onProviderModeSelected = onProviderModeSelected,
+                onCloudBaseUrlChanged = onCloudBaseUrlChanged,
+                onCloudModelIdChanged = onCloudModelIdChanged,
+                onSaveCloudApiKey = onSaveCloudApiKey,
+                onClearCloudApiKey = onClearCloudApiKey,
+                onTestCloudApi = onTestCloudApi,
+                onContinuousEngineModeSelected = onContinuousEngineModeSelected,
+                onOrchestratorSpeakToggled = onOrchestratorSpeakToggled,
+                onSoundEffectsToggled = onSoundEffectsToggled,
+                onContinuousMidTaskModeSelected = onContinuousMidTaskModeSelected,
+                onPacingSelected = onPacingSelected,
+                onAddQuickSettingsTile = onAddQuickSettingsTile,
+                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                onReplayOnboarding = {
+                    showSettings = false
+                    onReplayOnboarding()
+                },
+                developerDiagnosticsContent = {
+                    PermissionsStatusCard(
+                        uiState = uiState,
+                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                        onRequestAudioPermission = onRequestAudioPermission,
+                        onRequestNotificationsPermission = onRequestNotificationsPermission,
+                        onOpenAppSettings = onOpenAppSettings,
+                        qsTileStatus = qsTileStatus,
+                        onAddQuickSettingsTile = onAddQuickSettingsTile,
                     )
-                } else {
-                    // Quick-prompt chips (Idle & Awakening states).
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        QuickPromptChip(
-                            label = "Turn on Wi-Fi",
-                            accent = AstralCyan,
-                            locked = false,
-                            onClick = { onSubmitDirectCommand("Turn on Wi-Fi") },
-                        )
-                        QuickPromptChip(
-                            label = "Open Settings",
-                            accent = DragoTextSecondary,
-                            locked = false,
-                            onClick = { onSubmitDirectCommand("Open Settings") },
-                        )
-                        QuickPromptChip(
-                            label = "Pay ₹500..",
-                            accent = MoltenAmber,
-                            locked = true,
-                            onClick = onTestSafetyAmberModal,
-                        )
+
+                    Phase7OrchestratorCard(
+                        state = uiState.orchestrator,
+                        voiceState = uiState.voiceLoopback.voice,
+                        continuousVoiceMode = uiState.voiceLoopback.voice.continuousMode,
+                        sttSuppressedForTts = uiState.voiceLoopback.voice.suppressedForTts,
+                        pacingMs = uiState.pacing.delayMs,
+                        onGoalChanged = onOrchestratorGoalChanged,
+                        onThinkToggled = onOrchestratorThinkToggled,
+                        onVisionToggled = onOrchestratorVisionToggled,
+                        onSpeakToggled = onOrchestratorSpeakToggled,
+                        onSilentNarrationToggled = onSilentActionNarrationToggled,
+                        onContinuousVoiceModeToggled = onContinuousVoiceModeToggled,
+                        onContinuousEngineModeSelected = onContinuousEngineModeSelected,
+                        onCloudSttModelIdChanged = onCloudSttModelIdChanged,
+                        onVadSensitivitySelected = onVadSensitivitySelected,
+                        onVoskSpeechGateToggled = onVoskSpeechGateToggled,
+                        onContinuousMidTaskModeSelected = onContinuousMidTaskModeSelected,
+                        onOpenDiagnosticsForApiKey = onOpenDiagnosticsForApiKey,
+                        onDownloadVoskModel = onDownloadVoskModel,
+                        onClearQueue = onClearOrchestratorQueue,
+                        onStartTask = onStartOrchestratorTask,
+                        onStopTask = onStopOrchestratorTask,
+                        onSpeakOrSteer = onOrchestratorSpeakOrSteer,
+                        onOpenTextCommandSheet = onOpenTextCommandSheet,
+                        onViewLatestTrace = onViewLatestTrace,
+                        onClearTraces = onClearTraces,
+                    )
+
+                    Phase6SafetyGateLabCard(
+                        state = uiState.safetyLab,
+                        onTestAllow = onTestSafetyAllow,
+                        onTestBlockPassword = onTestSafetyBlockPassword,
+                        onTestBlockUpi = onTestSafetyBlockUpi,
+                        onTestAmberModal = onTestSafetyAmberModal,
+                        onTestSanitizer = onTestPromptSanitizer,
+                    )
+
+                    Phase5VoiceLoopbackCard(
+                        state = uiState.voiceLoopback,
+                        onSpeakOrBargeIn = onSpeakOrBargeIn,
+                        onStopVoiceLoopback = onStopVoiceLoopback,
+                        onTestSpokenReply = onTestSpokenReply,
+                        onOpenTextCommandSheet = onOpenTextCommandSheet,
+                        onPreferOfflineSttToggled = onPreferOfflineSttToggled,
+                        onTtsMutedToggled = onTtsMutedToggled,
+                    )
+
+                    Phase4BenchmarkCard(
+                        state = uiState.benchmark,
+                        baseUrl = uiState.baseUrl,
+                        modelId = uiState.modelId,
+                        onThinkToggled = onBenchmarkThinkToggled,
+                        onVisionToggled = onBenchmarkVisionToggled,
+                        onSparseToggled = onBenchmarkSparseToggled,
+                        onGoalChanged = onBenchmarkGoalChanged,
+                        onRun = onRunBenchmark,
+                        onCancel = onCancelBenchmark,
+                    )
+
+                    Phase3VisionTestCard(
+                        state = uiState.visionCapture,
+                        flagSecureDemoEnabled = uiState.flagSecureDemoEnabled,
+                        onStartCapture = onStartScreenCapture,
+                        onStopCapture = onStopScreenCapture,
+                        onFlagSecureDemoToggled = onFlagSecureDemoToggled,
+                    )
+
+                    Phase2OverlayLabCard(
+                        state = uiState.overlayLab,
+                        onToggleOverlays = onToggleOverlays,
+                        onShowTestCircle = onShowTestCircle,
+                        onShowTestArrow = onShowTestArrow,
+                        onShowTestTapRipple = onShowTestTapRipple,
+                        onShowTestCaption = onShowTestCaption,
+                        onClearAnnotations = onClearOverlayAnnotations,
+                        onToggleMicMute = onToggleOverlayMicMute,
+                        onSetVisualState = onSetOverlayVisualState,
+                        onOpenTextCommandSheet = onOpenTextCommandSheet,
+                    )
+
+                    Phase1DiagnosticCard(
+                        state = uiState.diagnostic,
+                        onDumpPrunedTree = onDumpPrunedTree,
+                        onSelfTapTargetClicked = onSelfTapTargetClicked,
+                        onTestSelfTap = onTestSelfTap,
+                        onResetStuckTouch = onResetStuckTouch,
+                    )
+                },
+            )
+        } else {
+            DragoHome(
+                uiState = uiState,
+                active = active,
+                statusLabel = statusLabel,
+                statusColor = statusColor,
+                bound = bound,
+                keyMissing = keyMissing,
+                draft = homeDraft,
+                onDraftChanged = { homeDraft = it },
+                onSettings = { openSettings(provider = false) },
+                onConnection = { openSettings(provider = true) },
+                onSend = { command ->
+                    if (command.isNotBlank() && canRun()) {
+                        if (command == homeDraft) homeDraft = ""
+                        onSubmitDirectCommand(command.trim())
                     }
-                }
-
-                // Bottom input bar.
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
-                        shape = RoundedCornerShape(999.dp),
-                        color = GlassSurface,
-                        border = BorderStroke(1.dp, HairlineRim),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 18.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (homePromptDraft.isEmpty()) {
-                                Text(
-                                    text = if (heroMode == DragoHeroMode.ACTIVE) {
-                                        "Type or steer..."
-                                    } else {
-                                        "Ask Drago anything..."
-                                    },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = DragoTextMuted,
-                                )
-                            }
-                            BasicTextField(
-                                value = homePromptDraft,
-                                onValueChange = { homePromptDraft = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = DragoTextPrimary, fontSize = 15.sp),
-                                cursorBrush = SolidColor(if (heroMode == DragoHeroMode.ACTIVE) AstralCyan else MoltenAmber),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(
-                                    onSend = {
-                                        if (homePromptDraft.isNotBlank()) {
-                                            val cmd = homePromptDraft.trim()
-                                            homePromptDraft = ""
-                                            onSubmitDirectCommand(cmd)
-                                        }
-                                    },
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-
-                    when (heroMode) {
-                        DragoHeroMode.IDLE -> {
-                            Surface(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        if (homePromptDraft.isNotBlank()) {
-                                            val cmd = homePromptDraft.trim()
-                                            homePromptDraft = ""
-                                            onSubmitDirectCommand(cmd)
-                                        } else {
-                                            onOpenTextCommandSheet()
-                                        }
-                                    },
-                                shape = CircleShape,
-                                color = MoltenAmber,
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_drago_arrow_forward),
-                                        contentDescription = "Send command",
-                                        tint = ObsidianVoid,
-                                        modifier = Modifier.size(21.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        DragoHeroMode.AWAKENING -> {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(AstralCyan, MoltenAmber)))
-                                    .clickable { stopEverything("Awakening stop square") },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(ObsidianVoid),
-                                )
-                            }
-                        }
-
-                        DragoHeroMode.ACTIVE -> {
-                            Surface(
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { stopEverything("Active Stop pill") },
-                                shape = RoundedCornerShape(999.dp),
-                                color = CrimsonStop.copy(alpha = 0.16f),
-                                border = BorderStroke(1.3.dp, CrimsonStop),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 18.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(CrimsonSoft),
-                                    )
-                                    Text(
-                                        text = "Stop",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp),
-                                        color = CrimsonSoft,
-                                    )
-                                }
+                },
+                onStop = onStopOrchestratorTask,
+                onStopCapture = onStopScreenCapture,
+                onStartVoice = {
+                    if (canRun()) {
+                        when {
+                            voice.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API &&
+                                !voice.cloudSttHasApiKey -> onOpenDiagnosticsForApiKey()
+                            !uiState.audioPermissionGranted && uiState.audioPermissionDeniedOnce -> onOpenAppSettings()
+                            !uiState.audioPermissionGranted -> onRequestAudioPermission()
+                            else -> {
+                                onContinuousVoiceModeToggled(true)
+                                onPlayChainBreakSfx()
                             }
                         }
                     }
-                }
-            }
+                },
+            )
         }
     }
-    } // end AnimatedContent(settingsNav)
 
     if (uiState.overlayLab.showTextCommandSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val draft = uiState.overlayLab.textCommandDraft
+        fun submit() {
+            if (draft.isBlank()) return
+            if (canRun()) onSubmitTextCommand() else onDismissTextCommandSheet()
+        }
         ModalBottomSheet(
             onDismissRequest = onDismissTextCommandSheet,
-            sheetState = sheetState,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = GlassSurface,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp)
-                    .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
-                    text = "Voice or Text Command",
+                    text = if (snap.isRunning) "Update the task" else "New command",
                     style = MaterialTheme.typography.titleLarge,
                 )
-                Text(
-                    text = "Runs through Drago's active brain and keeps floating controls FLAG_NOT_FOCUSABLE.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DragoTextSecondary,
-                )
                 OutlinedTextField(
-                    value = uiState.overlayLab.textCommandDraft,
+                    value = draft,
                     onValueChange = onTextCommandDraftChanged,
                     label = { Text("Command") },
-                    placeholder = { Text("e.g., Turn on Wi-Fi") },
+                    placeholder = { Text("Open Clock") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submit() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            onDismissTextCommandSheet()
-                            onOrchestratorSpeakOrSteer()
-                        },
-                        border = BorderStroke(1.dp, AstralCyan.copy(alpha = 0.6f)),
-                    ) {
-                        Text("Speak", color = AstralCyan)
+                    IconButton(onClick = {
+                        onDismissTextCommandSheet()
+                        if (canRun()) onOrchestratorSpeakOrSteer()
+                    }) {
+                        Icon(painterResource(R.drawable.ic_mic_on), contentDescription = "Speak", tint = AstralCyan)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onDismissTextCommandSheet) {
-                            Text("Cancel", color = DragoTextSecondary)
-                        }
-                        Button(
-                            onClick = onSubmitTextCommand,
-                            enabled = uiState.overlayLab.textCommandDraft.isNotBlank(),
-                        ) {
-                            Text("Send")
-                        }
-                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismissTextCommandSheet) { Text("Cancel", color = DragoTextSecondary) }
+                    Button(onClick = { submit() }, enabled = draft.isNotBlank()) { Text("Send") }
                 }
             }
         }
@@ -944,546 +512,277 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun QuickPromptChip(
-    label: String,
-    accent: Color,
-    locked: Boolean,
-    onClick: () -> Unit,
+private fun DragoHome(
+    uiState: DashboardUiState,
+    active: Boolean,
+    statusLabel: String,
+    statusColor: Color,
+    bound: Boolean,
+    keyMissing: Boolean,
+    draft: String,
+    onDraftChanged: (String) -> Unit,
+    onSettings: () -> Unit,
+    onConnection: () -> Unit,
+    onSend: (String) -> Unit,
+    onStop: () -> Unit,
+    onStopCapture: () -> Unit,
+    onStartVoice: () -> Unit,
 ) {
-    Surface(
+    val snap = uiState.orchestrator.snapshot
+    val voice = uiState.voiceLoopback.voice
+    val focus = LocalFocusManager.current
+    var showDemo by rememberSaveable { mutableStateOf(false) }
+    val missingVoiceKey = voice.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API &&
+        !voice.cloudSttHasApiKey
+    val needsMic = !uiState.audioPermissionGranted
+    val actionLabel = when {
+        active -> "Stop session"
+        !bound -> "Enable Accessibility"
+        keyMissing -> "Connect AI"
+        missingVoiceKey -> "Set up API Voice"
+        needsMic -> "Enable voice"
+        else -> "Tap to speak"
+    }
+    val message = when {
+        snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> "You have control"
+        snap.state == OrchestratorState.AWAITING_CONFIRMATION -> "Waiting for approval"
+        snap.isRunning -> snap.activeGoal ?: statusLabel
+        !active -> actionLabel
+        voice.partialTranscript.isNotBlank() -> voice.partialTranscript
+        voice.voskModelStatus == VoskModelStatus.DOWNLOADING -> "Downloading voice model"
+        voice.voskModelStatus == VoskModelStatus.UNPACKING -> "Preparing voice model"
+        voice.phase == VoicePhase.SPEAKING -> "Speaking"
+        voice.cloudSttTranscribing -> "Transcribing…"
+        voice.phase == VoicePhase.LISTENING || voice.voskAudioStreamOpen -> "Listening…"
+        else -> "Starting voice…"
+    }
+    val helper = when {
+        active -> "Tap Stop or press Volume Down twice."
+        !bound && uiState.accessibilityEnabled -> "Service disconnected. Check Drago Ascends in Android settings."
+        !bound -> "Let Drago Ascends read the screen and act on your commands."
+        keyMissing -> "Add an API key or use a local Ollama server."
+        missingVoiceKey -> "Voice needs a Gemini key. You can still type."
+        needsMic -> "Tap the dragon to allow microphone access or type a command below."
+        voice.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING &&
+            voice.voskModelStatus == VoskModelStatus.MISSING -> "First use downloads a 40 MB voice model."
+        voice.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API -> "Gemini will transcribe your voice."
+        else -> "${voice.continuousEngineMode.shortLabel} · Tap again to stop listening"
+    }
+    val recent = uiState.orchestrator.recentActivity
+    val error = snap.errorMessage ?: voice.lastError?.takeIf { voice.phase == VoicePhase.ERROR && !snap.isRunning }
+    val openDemo: () -> Unit = {
+        focus.clearFocus()
+        showDemo = true
+    }
+    val progress = remember { Animatable(if (active) 1f else 0f) }
+    LaunchedEffect(active) {
+        if (active) progress.animateTo(1f, tween(780, easing = FastOutSlowInEasing))
+        else progress.snapTo(0f)
+    }
+    val mode = when {
+        !active -> DragoHeroMode.IDLE
+        progress.value < 1f -> DragoHeroMode.AWAKENING
+        else -> DragoHeroMode.ACTIVE
+    }
+    BoxWithConstraints(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(999.dp),
-        color = if (locked) MoltenAmber.copy(alpha = 0.12f) else GlassSurface,
-        border = BorderStroke(1.dp, if (locked) MoltenAmber.copy(alpha = 0.72f) else HairlineRim),
+            .fillMaxSize()
+            .background(ObsidianVoid)
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (locked) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_drago_lock),
-                    contentDescription = "Requires confirmation",
-                    tint = MoltenAmber,
-                    modifier = Modifier.size(13.dp),
+        // Give the composer priority in landscape and when the keyboard is open.
+        val compact = maxHeight < 450.dp
+        val showHeader = maxHeight >= 220.dp
+        val artSize = (maxHeight * if (active || error != null) 0.32f else 0.42f)
+            .coerceIn(140.dp, 342.dp).coerceAtMost(maxWidth)
+        Column(modifier = Modifier.widthIn(max = 620.dp).fillMaxSize()) {
+            if (showHeader) {
+                DragoHeaderBar(
+                    title = "Drago Ascends",
+                    statusLabel = statusLabel,
+                    statusColor = statusColor,
+                    onSettingsClick = onSettings,
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(accent),
+                if (uiState.visionCapture.running) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .background(CrimsonSoft.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                            .padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Screen capture · ${uiState.visionCapture.serviceState.label}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CrimsonSoft,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onStopCapture) {
+                            Text("Stop capture", color = CrimsonSoft)
+                        }
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                DragoRuneHero(
+                    mode = mode,
+                    accentColor = statusColor,
+                    awakeningProgress = progress.value,
+                    stageSize = artSize,
+                    actionLabel = actionLabel,
+                    onTap = if (active) onStop else onStartVoice,
+                )
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = CredentialRedactor.redact(message),
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = if (active) Modifier else Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button, onClick = onStartVoice)
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                        color = DragoTextPrimary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = helper,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = DragoTextSecondary,
+                    )
+                    if (voice.voskModelStatus == VoskModelStatus.DOWNLOADING) {
+                        val percent = voice.voskDownloadProgress.coerceIn(0, 100)
+                        Spacer(Modifier.height(14.dp))
+                        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                        Text("$percent%", style = MaterialTheme.typography.labelMedium, color = MoltenAmber)
+                    }
+                    if (snap.isRunning || recent.isNotEmpty() || error != null) {
+                        Spacer(Modifier.height(18.dp))
+                        TaskProgress(uiState, error)
+                    }
+                    if (compact && !active) {
+                        HomeShortcuts(uiState, onConnection, onSend, openDemo)
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!compact && !active) {
+                    HomeShortcuts(uiState, onConnection, onSend, openDemo)
+                }
+                CommandBar(
+                    draft = draft,
+                    active = active,
+                    steering = snap.isRunning,
+                    onDraftChanged = onDraftChanged,
+                    onSend = { onSend(draft) },
+                    onStop = onStop,
                 )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-                color = if (locked) MoltenAmberBright else DragoTextPrimary,
-                maxLines = 1,
-            )
         }
+    }
+    if (showDemo) {
+        SafetyDemo(onDismiss = { showDemo = false })
     }
 }
 
 @Composable
-private fun DragoHomeHeroCard(
-    uiState: DashboardUiState,
-    onToggleContinuousVoice: () -> Unit,
-    onContinuousEngineModeSelected: (ContinuousEngineMode) -> Unit,
-    onOpenDiagnosticsForApiKey: () -> Unit,
-    onDownloadVoskModel: () -> Unit,
-    onPingOllama: () -> Unit,
-    onProviderModeSelected: (BrainProviderMode) -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
-    onClearQueue: () -> Unit,
-    onVoiceRepliesToggled: (Boolean) -> Unit,
-    onSilentNarrationToggled: (Boolean) -> Unit,
-    onOpenTextCommandSheet: () -> Unit,
-    onStopTask: () -> Unit,
-) {
-    val palette = LocalStatusPalette.current
+private fun TaskProgress(uiState: DashboardUiState, error: String?) {
     val snap = uiState.orchestrator.snapshot
-    val voice = uiState.voiceLoopback.voice
-
-    val isListeningVisual = voice.phase == VoicePhase.LISTENING ||
-        voice.voskAudioStreamOpen ||
-        (voice.continuousMode && snap.state == OrchestratorState.IDLE)
-    val isVoskModelPending = voice.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING &&
-        voice.voskModelStatus != VoskModelStatus.READY
-    val isCloudSttMode = voice.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API
-    val isCloudSttMissingKey = isCloudSttMode && !voice.cloudSttHasApiKey
-    val (accentColor, primaryLabel, secondaryHint) = when {
-        snap.state == OrchestratorState.PAUSED_USER_OVERRIDE -> Triple(
-            Color(0xFFF59E0B),
-            "You have control",
-            "Stopped — you have control",
-        )
-        snap.state == OrchestratorState.AWAITING_CONFIRMATION -> Triple(
-            Color(0xFFF59E0B),
-            "Confirm Action",
-            "Check amber modal on screen",
-        )
-        snap.state == OrchestratorState.EXECUTING -> Triple(
-            Color(0xFF10B981),
-            "Acting…",
-            snap.lastActionSummary ?: snap.activeGoal ?: "Executing gesture",
-        )
-        snap.state == OrchestratorState.OBSERVING || snap.state == OrchestratorState.THINKING -> Triple(
-            Color(0xFF8B5CF6),
-            "Thinking…",
-            snap.activeGoal ?: "Analyzing screen",
-        )
-        snap.state == OrchestratorState.ERROR -> Triple(
-            Color(0xFFEF4444),
-            "Stopped",
-            snap.errorMessage ?: "Tap to start again",
-        )
-        isCloudSttMissingKey -> Triple(
-            Color(0xFFF59E0B),
-            "API Key Needed",
-            "Add API key in Diagnostics or switch to Local Vosk",
-        )
-        voice.voskFramesGatedForTts -> Triple(
-            Color(0xFF06B6D4),
-            "Speaking…",
-            "AudioRecord open · frames gated during reply",
-        )
-        voice.suppressedForTts -> Triple(
-            Color(0xFF06B6D4),
-            "Speaking…",
-            "Mic paused during reply (echo guard)",
-        )
-        voice.cloudSttTranscribing -> Triple(
-            Color(0xFF8B5CF6),
-            "Transcribing…",
-            "AudioRecord stays open · uploading utterance",
-        )
-        voice.voskModelStatus == VoskModelStatus.DOWNLOADING && voice.continuousMode && !isCloudSttMode -> Triple(
-            Color(0xFF06B6D4),
-            "Model ${voice.voskDownloadProgress}%",
-            "One-time offline Vosk model download…",
-        )
-        voice.voskModelStatus == VoskModelStatus.UNPACKING && voice.continuousMode && !isCloudSttMode -> Triple(
-            Color(0xFF06B6D4),
-            "Unpacking…",
-            "Preparing offline voice model",
-        )
-        isListeningVisual -> Triple(
-            Color(0xFF06B6D4),
-            if (voice.cloudSttVadSpeaking) "Hearing speech…" else "Listening…",
-            when {
-                voice.partialTranscript.isNotBlank() -> voice.partialTranscript
-                isCloudSttMode && voice.voskAudioStreamOpen ->
-                    if (voice.cloudSttStopGuardActive) {
-                        "API Voice live · Zero chimes · Offline stop guard ON"
-                    } else {
-                        "API Voice live · Zero chimes · VAD active"
-                    }
-                voice.voskAudioStreamOpen ->
-                    "Live stream · Zero chimes · Say \"stop\" anytime"
-                else ->
-                    "Say a command, or \"stop\" anytime"
-            },
-        )
-        else -> Triple(
-            Color(0xFF64748B),
-            "Tap to Talk",
-            when (voice.continuousEngineMode) {
-                ContinuousEngineMode.VOSK_STREAMING -> "Constant offline Vosk stream · Zero cloud keys"
-                ContinuousEngineMode.CLOUD_STT_API -> "Constant AudioRecord + Gemini STT (${voice.cloudSttModelId})"
-                ContinuousEngineMode.ANDROID_STT -> "Hands-free Android STT · Zero cloud keys"
-            },
-        )
-    }
-
-    val shouldPulse = isListeningVisual ||
-        snap.state == OrchestratorState.THINKING ||
-        snap.state == OrchestratorState.OBSERVING ||
-        snap.state == OrchestratorState.EXECUTING ||
-        snap.state == OrchestratorState.AWAITING_CONFIRMATION
-    val infinite = rememberInfiniteTransition(label = "heroPulse")
-    val pulseScale by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = if (shouldPulse) 1.14f else 1.01f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isListeningVisual) 850 else 1100),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseScale",
-    )
-    val pulseAlpha by infinite.animateFloat(
-        initialValue = if (shouldPulse) 0.42f else 0.14f,
-        targetValue = if (shouldPulse) 0.10f else 0.14f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isListeningVisual) 850 else 1100),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseAlpha",
-    )
-
-    val serverDot = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-        when (uiState.apiTestState) {
-            is ApiTestUiState.Success -> palette.okDot
-            is ApiTestUiState.Failure -> palette.errorDot
-            ApiTestUiState.Testing -> palette.warnDot
-            ApiTestUiState.Idle -> if (uiState.hasApiKey) palette.okDot else palette.warnDot
-        }
-    } else {
-        when (val p = uiState.pingState) {
-            is PingUiState.Completed -> when (p.result) {
-                is OllamaPingResult.Success -> if (p.result.targetModelFound) palette.okDot else palette.warnDot
-                is OllamaPingResult.Failure -> palette.errorDot
-            }
-            PingUiState.Pinging -> palette.warnDot
-            PingUiState.Idle -> MaterialTheme.colorScheme.outline
-        }
-    }
-    val serverLabel = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-        when (uiState.apiTestState) {
-            is ApiTestUiState.Success -> "API Ready"
-            is ApiTestUiState.Failure -> "API Error"
-            ApiTestUiState.Testing -> "Testing…"
-            ApiTestUiState.Idle -> if (uiState.hasApiKey) "API Key Set" else "No API Key"
-        }
-    } else {
-        when (val p = uiState.pingState) {
-            is PingUiState.Completed -> when (p.result) {
-                is OllamaPingResult.Success -> if (p.result.targetModelFound) "Server Ready" else "Model Missing"
-                is OllamaPingResult.Failure -> "Server Offline"
-            }
-            PingUiState.Pinging -> "Pinging…"
-            PingUiState.Idle -> "Server"
-        }
-    }
-
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    val recent = uiState.orchestrator.recentActivity
+    DragoGlassCard(borderColor = if (error != null) CrimsonSoft.copy(alpha = 0.42f) else HairlineRim) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Animated Hero Voice Button
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.size(204.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(168.dp)
-                        .scale(pulseScale)
-                        .clip(CircleShape)
-                        .background(accentColor.copy(alpha = pulseAlpha)),
-                )
-                Surface(
-                    shape = CircleShape,
-                    border = BorderStroke(3.dp, accentColor.copy(alpha = 0.85f)),
-                    color = Color.Transparent,
-                    shadowElevation = if (shouldPulse) 12.dp else 4.dp,
-                    modifier = Modifier
-                        .size(156.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggleContinuousVoice),
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        accentColor.copy(alpha = 0.36f),
-                                        accentColor.copy(alpha = 0.16f),
-                                    ),
-                                ),
-                            ),
+            when {
+                error != null -> {
+                    Text(
+                        if (snap.errorMessage == null) "Voice unavailable" else "Task stopped",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CrimsonSoft,
+                    )
+                    Text(CredentialRedactor.redact(error), style = MaterialTheme.typography.bodyMedium, color = DragoTextPrimary)
+                }
+                snap.isRunning -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        DragoActiveStepRing()
+                        Text(
+                            text = "Step ${snap.stepIndex.coerceAtLeast(1)} of ${snap.maxSteps}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = AstralCyan,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (snap.commandQueueCount > 0) {
+                            Text(
+                                text = "${snap.commandQueueCount} queued",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = DragoTextSecondary,
+                            )
+                        }
+                    }
+                    Text(
+                        text = CredentialRedactor.redact(snap.lastActionSummary ?: "Reading the screen…"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DragoTextPrimary,
+                    )
+                }
+                else -> {
+                    Text("Recent activity", style = MaterialTheme.typography.labelLarge, color = DragoTextSecondary)
+                    recent.take(2).forEach { event ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = if (voice.continuousMode || snap.isRunning) "●" else "◎",
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accentColor,
+                            Box(
+                                Modifier.size(6.dp).background(
+                                    when (event.kind) {
+                                        "ERROR" -> CrimsonSoft
+                                        "USER" -> MoltenAmber
+                                        "DONE" -> EmeraldAct
+                                        else -> DragoTextMuted
+                                    },
+                                    CircleShape,
+                                ),
                             )
                             Text(
-                                text = primaryLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                text = CredentialRedactor.redact(if (event.kind == "USER") event.subtitle else event.title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DragoTextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = if (voice.continuousMode) "Tap to stop mic" else "Hands-free mode",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                event.timestampLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = DragoTextMuted,
                             )
                         }
-                    }
-                }
-            }
-
-            // Compact live status line
-            Text(
-                text = secondaryHint,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            // Subtle live status chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    modifier = Modifier.clickable {
-                        val next = if (uiState.providerMode == BrainProviderMode.LOCAL_OLLAMA) {
-                            BrainProviderMode.CLOUD_API
-                        } else {
-                            BrainProviderMode.LOCAL_OLLAMA
-                        }
-                        onProviderModeSelected(next)
-                    },
-                ) {
-                    Text(
-                        text = uiState.providerMode.chipLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (uiState.providerMode == BrainProviderMode.CLOUD_API) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.clickable(onClick = onPingOllama),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(serverDot),
-                        )
-                        Text(serverLabel, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.clickable(onClick = onOpenAccessibilitySettings),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (uiState.diagnostic.serviceBound) palette.okDot else palette.warnDot),
-                        )
-                        Text(
-                            text = if (uiState.diagnostic.serviceBound) "A11y" else "A11y Off",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (snap.commandQueueCount > 0) palette.warnContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.clickable(enabled = snap.commandQueueCount > 0, onClick = onClearQueue),
-                ) {
-                    Text(
-                        text = if (snap.commandQueueCount > 0) "Queue (${snap.commandQueueCount}) ×" else "Queue (0)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (snap.commandQueueCount > 0) palette.warnContent else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-                // Compact Home Voice Engine quick chips: Local Vosk | API Voice (Android STT in Diagnostics)
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (voice.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    modifier = Modifier.clickable {
-                        onContinuousEngineModeSelected(ContinuousEngineMode.VOSK_STREAMING)
-                    },
-                ) {
-                    Text(
-                        text = ContinuousEngineMode.VOSK_STREAMING.shortLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (voice.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isCloudSttMode) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    modifier = Modifier.clickable {
-                        onContinuousEngineModeSelected(ContinuousEngineMode.CLOUD_STT_API)
-                    },
-                ) {
-                    Text(
-                        text = ContinuousEngineMode.CLOUD_STT_API.shortLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isCloudSttMode) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-                if (isCloudSttMissingKey) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.warnContainer,
-                        modifier = Modifier.clickable(onClick = onOpenDiagnosticsForApiKey),
-                    ) {
-                        Text(
-                            text = "Add API key",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.warnContent,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                } else if (isCloudSttMode && voice.voskAudioStreamOpen) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.okContainer,
-                    ) {
-                        Text(
-                            text = if (voice.cloudSttTranscribing) "Transcribing…" else "API Voice Live",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.okContent,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                } else if (isVoskModelPending) {
-                    val (bg, fg, label) = when (voice.voskModelStatus) {
-                        VoskModelStatus.DOWNLOADING -> Triple(
-                            palette.warnContainer,
-                            palette.warnContent,
-                            "Model ${voice.voskDownloadProgress}%",
-                        )
-                        VoskModelStatus.UNPACKING -> Triple(
-                            palette.warnContainer,
-                            palette.warnContent,
-                            "Unpacking model…",
-                        )
-                        VoskModelStatus.ERROR -> Triple(
-                            palette.errorContainer,
-                            palette.errorContent,
-                            "Model error · Retry",
-                        )
-                        else -> Triple(
-                            palette.warnContainer,
-                            palette.warnContent,
-                            "Download model (~40 MB)",
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = bg,
-                        modifier = Modifier.clickable(
-                            enabled = voice.voskModelStatus != VoskModelStatus.DOWNLOADING &&
-                                voice.voskModelStatus != VoskModelStatus.UNPACKING,
-                            onClick = onDownloadVoskModel,
-                        ),
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = fg,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                } else if (voice.voskAudioStreamOpen) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.okContainer,
-                    ) {
-                        Text(
-                            text = "Vosk Live",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.okContent,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-                FilterChip(
-                    selected = uiState.orchestrator.speakReplies,
-                    onClick = { onVoiceRepliesToggled(!uiState.orchestrator.speakReplies) },
-                    label = { Text(if (uiState.orchestrator.speakReplies) "Voice replies: ON" else "Voice replies: OFF") },
-                )
-                if (uiState.orchestrator.speakReplies) {
-                    FilterChip(
-                        selected = uiState.orchestrator.silentActionNarration,
-                        onClick = { onSilentNarrationToggled(!uiState.orchestrator.silentActionNarration) },
-                        label = { Text("Silent narration") },
-                    )
-                }
-            }
-
-            // Secondary actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onOpenTextCommandSheet,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Type command")
-                }
-                if (snap.isRunning || voice.continuousMode || snap.commandQueueCount > 0) {
-                    FilledTonalButton(
-                        onClick = onStopTask,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Stop", color = palette.errorContent)
                     }
                 }
             }
@@ -1492,232 +791,250 @@ private fun DragoHomeHeroCard(
 }
 
 @Composable
-private fun RecentActivityCard(entries: List<ActivityEntry>) {
-    val palette = LocalStatusPalette.current
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+private fun HomeShortcuts(
+    uiState: DashboardUiState,
+    onConnection: () -> Unit,
+    onSend: (String) -> Unit,
+    onDemo: () -> Unit,
+) {
+    val cloud = uiState.providerMode == BrainProviderMode.CLOUD_API
+    val model = if (cloud) uiState.cloudModelId else uiState.modelId
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClickLabel = "Configure AI connection", onClick = onConnection)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("AI connection", style = MaterialTheme.typography.labelLarge, color = DragoTextPrimary)
+        Text(
+            text = if (cloud && !uiState.hasApiKey) "Add API key" else "${uiState.providerMode.label} · $model",
+            color = if (cloud && !uiState.hasApiKey) MoltenAmber else DragoTextSecondary,
+            style = MaterialTheme.typography.labelMedium,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            painterResource(R.drawable.ic_drago_chevron_right),
+            contentDescription = null,
+            tint = MoltenAmber,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        QuickPrompt("Open Clock", R.drawable.ic_drago_clock) { onSend("Open Clock") }
+        QuickPrompt("Safety demo", R.drawable.ic_drago_shield, onDemo)
+    }
+}
+
+@Composable
+private fun QuickPrompt(label: String, icon: Int, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = GlassSurface,
+        border = BorderStroke(1.dp, HairlineRim),
+    ) {
+        Row(
+            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Text(
-                text = "Recent Activity",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            if (entries.isEmpty()) {
-                Text(
-                    text = "Tap the orb above and say \"Open Settings\" or \"Where is Wi-Fi?\".",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                entries.forEach { entry ->
-                    val dotColor = when (entry.kind) {
-                        "DONE" -> palette.okDot
-                        "USER" -> Color(0xFF06B6D4)
-                        "QUEUE" -> Color(0xFFF59E0B)
-                        "STOP", "ERROR" -> palette.errorDot
-                        else -> Color(0xFF8B5CF6)
+            Icon(painterResource(icon), contentDescription = null, tint = MoltenAmber, modifier = Modifier.size(17.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = DragoTextPrimary)
+        }
+    }
+}
+
+@Composable
+private fun CommandBar(
+    draft: String,
+    active: Boolean,
+    steering: Boolean,
+    onDraftChanged: (String) -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val hasCommand = draft.isNotBlank()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(22.dp))
+                .background(GlassElevated)
+                .border(1.dp, if (hasCommand) MoltenAmber else HairlineRim, RoundedCornerShape(22.dp))
+                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BasicTextField(
+                value = draft,
+                onValueChange = onDraftChanged,
+                modifier = Modifier.weight(1f).semantics { contentDescription = "Command" },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = DragoTextPrimary),
+                cursorBrush = SolidColor(MoltenAmber),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSend() }),
+                decorationBox = { field ->
+                    Box(Modifier.heightIn(min = 48.dp).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        if (draft.isEmpty()) {
+                            Text(
+                                text = if (steering) "Update task" else "Type a command",
+                                color = DragoTextSecondary,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        field()
                     }
+                },
+            )
+            IconButton(
+                onClick = onSend,
+                enabled = hasCommand,
+                modifier = Modifier.size(48.dp).background(if (hasCommand) MoltenAmber else HairlineRim, CircleShape),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_drago_arrow_forward),
+                    contentDescription = "Send command",
+                    tint = if (hasCommand) ObsidianVoid else DragoTextSecondary,
+                )
+            }
+        }
+        if (active) {
+            Surface(
+                onClick = onStop,
+                shape = RoundedCornerShape(20.dp),
+                color = CrimsonStop.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, CrimsonSoft),
+            ) {
+                Row(
+                    modifier = Modifier.heightIn(min = 58.dp).padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(11.dp).background(CrimsonSoft, RoundedCornerShape(2.dp)))
+                    Text("Stop", style = MaterialTheme.typography.labelLarge, color = CrimsonSoft)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Evaluate synthetic nodes through the same gate as the orchestrator. The demo never
+ * invokes the action executor, an AI provider or any Android accessibility APIs.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SafetyDemo(onDismiss: () -> Unit) {
+    val samples = remember {
+        listOf(
+            UiNodeSnapshot(id = 1, text = "View details", isClickable = true),
+            UiNodeSnapshot(id = 2, text = "Pay ₹500", isClickable = true),
+            UiNodeSnapshot(id = 3, text = "Password", isPassword = true, isEditable = true),
+        )
+    }
+    var selected by rememberSaveable { mutableStateOf(1) }
+    val verdict = remember(selected) {
+        val node = samples[selected]
+        SafetyGateEngine.evaluate(
+            action = AgentAction.TapNode(nodeId = node.id, label = node.text),
+            context = SafetyContext(
+                observation = ScreenObservation(
+                    timestampMs = 0L,
+                    packageName = "com.example.shop",
+                    nodes = listOf(node),
+                ),
+            ),
+        )
+    }
+    val (label, explanation, tint) = when (verdict) {
+        is SafetyDecision.Allow -> Triple("Allow", "The selected control passed the safety checks.", EmeraldAct)
+        is SafetyDecision.RequireConfirmation -> Triple(
+            "Ask first",
+            "Drago waits for your approval before a sensitive action. If you do nothing, it cancels.",
+            MoltenAmber,
+        )
+        is SafetyDecision.Block -> Triple(
+            "Block",
+            "Drago refuses to interact with password fields, even if asked.",
+            CrimsonSoft,
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = GlassSurface,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Safety demo", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+            Text(
+                "Pick a simulated tap to see how Drago checks it. This runs on your phone and performs no actions.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = DragoTextSecondary,
+            )
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                samples.forEachIndexed { index, sample ->
+                    val checked = index == selected
+                    val shape = RoundedCornerShape(14.dp)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(if (checked) GlassElevated else GlassSurface)
+                            .border(1.dp, if (checked) MoltenAmber else HairlineRim, shape)
+                            .selectable(selected = checked, role = Role.RadioButton) { selected = index }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(dotColor),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = entry.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = entry.subtitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                         Text(
-                            text = entry.timestampLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = sample.text.orEmpty(),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f),
                         )
+                        if (checked) {
+                            Icon(painterResource(R.drawable.ic_drago_check), contentDescription = null, tint = MoltenAmber)
+                        }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun BrainProviderCard(
-    uiState: DashboardUiState,
-    onModeSelected: (BrainProviderMode) -> Unit,
-    onCloudBaseUrlChanged: (String) -> Unit,
-    onCloudModelIdChanged: (String) -> Unit,
-    onApplyPreset: (CloudApiPreset) -> Unit,
-    onSaveApiKey: (String) -> Unit,
-    onClearApiKey: () -> Unit,
-    onTestApi: (String) -> Unit,
-) {
-    val palette = LocalStatusPalette.current
-    var apiKeyDraft by remember { mutableStateOf("") }
-    var showKey by remember { mutableStateOf(false) }
-
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Brain Provider",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                StatusChip(
-                    label = if (uiState.hasApiKey) "Keystore Saved" else "Local Default",
-                    containerColor = if (uiState.hasApiKey) palette.okContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (uiState.hasApiKey) palette.okContent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    dotColor = if (uiState.hasApiKey) palette.okDot else MaterialTheme.colorScheme.outline,
-                )
-            }
-
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val modes = BrainProviderMode.entries
-                modes.forEachIndexed { idx, mode ->
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
-                        selected = uiState.providerMode == mode,
-                        onClick = { onModeSelected(mode) },
-                        label = { Text(mode.label, maxLines = 1) },
-                    )
-                }
-            }
-
-            uiState.apiKeyPromptNotice?.let { notice ->
-                DiagnosticBanner(
-                    text = notice,
-                    containerColor = palette.warnContainer,
-                    contentColor = palette.warnContent,
-                )
-            }
-
-            Text(
-                text = "Optional OpenAI-compatible presets",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .background(tint.copy(alpha = 0.09f), RoundedCornerShape(16.dp))
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                CloudApiPreset.PRESETS.forEach { preset ->
-                    FilterChip(
-                        selected = uiState.cloudBaseUrl.trim().equals(preset.baseUrl, ignoreCase = true),
-                        onClick = { onApplyPreset(preset) },
-                        label = { Text(preset.label) },
-                    )
-                }
+                Text(label, color = tint, style = MaterialTheme.typography.titleLarge)
+                Text(explanation, color = DragoTextPrimary, style = MaterialTheme.typography.bodyMedium)
             }
-            Text(
-                text = "Screen text/images are sent to the selected cloud provider.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            OutlinedTextField(
-                value = uiState.cloudBaseUrl,
-                onValueChange = onCloudBaseUrlChanged,
-                label = { Text("API Base URL") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = uiState.cloudModelId,
-                onValueChange = onCloudModelIdChanged,
-                label = { Text("API Model ID") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = apiKeyDraft,
-                onValueChange = { apiKeyDraft = it },
-                label = { Text(if (uiState.hasApiKey) "Replace API Key (saved in Keystore)" else "API Key (encrypted at rest)") },
-                placeholder = { Text("Paste key… never logged or saved to traces") },
-                singleLine = true,
-                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    TextButton(onClick = { showKey = !showKey }) {
-                        Text(if (showKey) "Hide" else "Show")
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = {
-                        onSaveApiKey(apiKeyDraft)
-                        apiKeyDraft = ""
-                        showKey = false
-                    },
-                    enabled = apiKeyDraft.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Save Key")
-                }
-                OutlinedButton(
-                    onClick = {
-                        onClearApiKey()
-                        apiKeyDraft = ""
-                    },
-                    enabled = uiState.hasApiKey || apiKeyDraft.isNotEmpty(),
-                ) {
-                    Text("Clear Key")
-                }
-            }
-
-            OutlinedButton(
-                onClick = { onTestApi(apiKeyDraft) },
-                enabled = uiState.apiTestState !is ApiTestUiState.Testing &&
-                    (uiState.hasApiKey || apiKeyDraft.isNotBlank()),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (uiState.apiTestState is ApiTestUiState.Testing) "Testing API…" else "Test API")
-            }
-
-            when (val t = uiState.apiTestState) {
-                is ApiTestUiState.Success -> DiagnosticBanner(
-                    text = t.message,
-                    containerColor = palette.okContainer,
-                    contentColor = palette.okContent,
-                )
-                is ApiTestUiState.Failure -> DiagnosticBanner(
-                    text = t.message,
-                    containerColor = palette.errorContainer,
-                    contentColor = palette.errorContent,
-                )
-                else -> Unit
+            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+                Text("Done")
             }
         }
     }
@@ -1726,7 +1043,7 @@ private fun BrainProviderCard(
 @Composable
 private fun Phase7OrchestratorCard(
     state: Phase7OrchestratorUiState,
-    voiceState: com.drago.ascends.audio.VoiceState,
+    voiceState: VoiceState,
     continuousVoiceMode: Boolean,
     sttSuppressedForTts: Boolean,
     pacingMs: Long,
@@ -1734,6 +1051,7 @@ private fun Phase7OrchestratorCard(
     onThinkToggled: (Boolean) -> Unit,
     onVisionToggled: (Boolean) -> Unit,
     onSpeakToggled: (Boolean) -> Unit,
+    onSilentNarrationToggled: (Boolean) -> Unit,
     onContinuousVoiceModeToggled: (Boolean) -> Unit,
     onContinuousEngineModeSelected: (ContinuousEngineMode) -> Unit,
     onCloudSttModelIdChanged: (String) -> Unit,
@@ -1780,7 +1098,7 @@ private fun Phase7OrchestratorCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Phase 7 Agent Orchestrator",
+                    text = "Task controls",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 StatusChip(
@@ -1792,7 +1110,7 @@ private fun Phase7OrchestratorCard(
             }
 
             Text(
-                text = "Hybrid Perception → LaptopOllamaBrain → SafetyGate → GestureExecutor + Overlays + JSONL Traces.",
+                text = "Inspect active tasks, change voice behavior and review local traces.",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1808,42 +1126,50 @@ private fun Phase7OrchestratorCard(
 
             BenchmarkToggleRow(
                 title = "Think mode",
-                subtitle = "Passes think=true to Ollama (default false).",
+                subtitle = "Ask Ollama for extended reasoning. This can add latency.",
                 checked = state.thinkEnabled,
                 onCheckedChange = onThinkToggled,
             )
             BenchmarkToggleRow(
                 title = "Vision mode",
-                subtitle = "Attach 540 px JPEG every step (else auto-attach when <4 nodes).",
+                subtitle = "During capture, include a screenshot at every step. When off, Drago adds screenshots only for sparse screens.",
                 checked = state.visionModeEnabled,
                 onCheckedChange = onVisionToggled,
             )
             BenchmarkToggleRow(
                 title = "Speak replies",
-                subtitle = "Read actions and warnings via local TextToSpeech.",
+                subtitle = "Read replies and warnings using Android text-to-speech.",
                 checked = state.speakReplies,
                 onCheckedChange = onSpeakToggled,
             )
+            if (state.speakReplies) {
+                BenchmarkToggleRow(
+                    title = "Quiet actions",
+                    subtitle = "Skip narration of individual steps.",
+                    checked = state.silentActionNarration,
+                    onCheckedChange = onSilentNarrationToggled,
+                )
+            }
             BenchmarkToggleRow(
                 title = "Continuous voice mode",
                 subtitle = when {
                     voiceState.voskFramesGatedForTts ->
-                        "AudioRecord open · frames gated while TTS speaks."
+                        "Microphone open. Recognition paused during playback."
                     sttSuppressedForTts ->
-                        "STT paused (TTS echo guard) · auto-restarts after reply."
+                        "Listening resumes after the spoken reply."
                     voiceState.continuousEngineMode == ContinuousEngineMode.VOSK_STREAMING ->
-                        "Single open 16 kHz AudioRecord + offline Vosk · zero chimes."
+                        "Vosk transcribes speech on your device."
                     voiceState.continuousEngineMode == ContinuousEngineMode.CLOUD_STT_API ->
-                        "Single open AudioRecord + RMS VAD + Gemini STT (${voiceState.cloudSttModelId}) · zero chimes."
+                        "Gemini transcribes speech with ${voiceState.cloudSttModelId}."
                     else ->
-                        "Android SpeechRecognizer fallback loop · queues commands FIFO."
+                        "Use Android speech recognition for each command."
                 },
                 checked = continuousVoiceMode,
                 onCheckedChange = onContinuousVoiceModeToggled,
             )
 
             Text(
-                text = "Continuous Listening Engine",
+                text = "Voice engine",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1854,7 +1180,7 @@ private fun Phase7OrchestratorCard(
                         shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
                         selected = voiceState.continuousEngineMode == mode,
                         onClick = { onContinuousEngineModeSelected(mode) },
-                        label = { Text(mode.label, maxLines = 1) },
+                        label = { Text(mode.shortLabel, textAlign = TextAlign.Center) },
                     )
                 }
             }
@@ -1918,7 +1244,7 @@ private fun Phase7OrchestratorCard(
                     }
                 }
                 Text(
-                    text = "VAD Sensitivity (RMS threshold · applies live)",
+                    text = "Base voice threshold · adapts to room noise",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -1950,12 +1276,12 @@ private fun Phase7OrchestratorCard(
                     )
                 }
                 Text(
-                    text = "OFF sends ambient sound to cloud STT.",
+                    text = "Turning this off may send background sounds to Gemini.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "RMS: ${"%.0f".format(voiceState.cloudSttLastRms)} · Peak: ${"%.0f".format(voiceState.cloudSttPeakRms)} · Thr: ${"%.0f".format(voiceState.vadSensitivity.rmsThreshold)} · VAD: ${if (voiceState.cloudSttVadSpeaking) "SPEAKING" else "idle"}",
+                    text = "RMS: ${"%.0f".format(voiceState.cloudSttLastRms)} · Peak: ${"%.0f".format(voiceState.cloudSttPeakRms)} · Base: ${"%.0f".format(voiceState.vadSensitivity.rmsThreshold)} · VAD: ${if (voiceState.cloudSttVadSpeaking) "SPEAKING" else "idle"}",
                     style = MaterialTheme.typography.labelMedium,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
@@ -1967,10 +1293,13 @@ private fun Phase7OrchestratorCard(
                 )
                 if (!voiceState.cloudSttHasApiKey) {
                     DiagnosticBanner(
-                        text = "Add API key in Diagnostics → Brain Provider or switch to Local Vosk.",
+                        text = "Add a Gemini API key in AI connection or switch to Local Vosk.",
                         containerColor = palette.warnContainer,
                         contentColor = palette.warnContent,
                     )
+                    TextButton(onClick = onOpenDiagnosticsForApiKey) {
+                        Text("Set up Gemini")
+                    }
                 }
                 voiceState.cloudSttStatusNotice?.takeIf { voiceState.cloudSttHasApiKey }?.let { note ->
                     DiagnosticBanner(
@@ -1982,7 +1311,7 @@ private fun Phase7OrchestratorCard(
             }
 
             Text(
-                text = "Mid-Task Continuous Voice Behavior",
+                text = "Voice commands during a task",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1993,7 +1322,7 @@ private fun Phase7OrchestratorCard(
                         shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
                         selected = voiceState.continuousMidTaskMode == mode,
                         onClick = { onContinuousMidTaskModeSelected(mode) },
-                        label = { Text(mode.label, maxLines = 1) },
+                        label = { Text(mode.label, textAlign = TextAlign.Center) },
                     )
                 }
             }
@@ -2160,7 +1489,7 @@ private fun Phase6SafetyGateLabCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Phase 6 Safety Gate Lab",
+                    text = "Safety gate lab",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 StatusChip(
@@ -2172,7 +1501,7 @@ private fun Phase6SafetyGateLabCard(
             }
 
             Text(
-                text = "Vol-Down ×2 Kill Switch (≤500 ms): Triggers=${state.killSwitchTriggers}${state.lastKillSwitchSource?.let { " · Last: $it" }.orEmpty()}",
+                text = "Press Volume Down twice to stop. Stops recorded · ${state.killSwitchTriggers}",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -2209,7 +1538,7 @@ private fun Phase6SafetyGateLabCard(
                     onClick = onTestAmberModal,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("5s Amber Modal")
+                    Text("Test approval")
                 }
             }
 
@@ -2217,7 +1546,7 @@ private fun Phase6SafetyGateLabCard(
                 onClick = onTestSanitizer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Test Prompt Sanitizer")
+                Text("Test prompt filtering")
             }
 
             state.sanitizerPreview?.let { preview ->
@@ -2309,7 +1638,7 @@ private fun Phase5VoiceLoopbackCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Phase 5 Voice Loopback",
+                    text = "Voice loopback",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 StatusChip(
@@ -2321,7 +1650,7 @@ private fun Phase5VoiceLoopbackCard(
             }
 
             Text(
-                text = "Speak → Laptop Ollama → Spoken Reply + Interrupt Test (no cloud API keys).",
+                text = "Voice loopback sends your command and a simulated Settings screen to Ollama. Try interrupting a spoken reply.",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2339,7 +1668,7 @@ private fun Phase5VoiceLoopbackCard(
 
             BenchmarkToggleRow(
                 title = "Prefer offline STT",
-                subtitle = "Uses createOnDeviceSpeechRecognizer; retries standard STT once if pack is missing.",
+                subtitle = "Try on-device speech recognition first. If unavailable, Android may use its online service.",
                 checked = v.preferOffline,
                 onCheckedChange = onPreferOfflineSttToggled,
             )
@@ -2359,8 +1688,8 @@ private fun Phase5VoiceLoopbackCard(
                     modifier = Modifier.weight(1f),
                 ) {
                     val label = when (v.phase) {
-                        VoicePhase.SPEAKING, VoicePhase.THINKING -> "Barge-In (Speak)"
-                        VoicePhase.LISTENING -> "Restart Listen"
+                        VoicePhase.SPEAKING, VoicePhase.THINKING -> "Interrupt and speak"
+                        VoicePhase.LISTENING -> "Listen again"
                         else -> "Speak Command"
                     }
                     Text(label)
@@ -2381,7 +1710,7 @@ private fun Phase5VoiceLoopbackCard(
                     Text("Test Spoken Reply")
                 }
                 OutlinedButton(onClick = onOpenTextCommandSheet) {
-                    Text("Text Sheet")
+                    Text("Type live command")
                 }
             }
 
@@ -2501,7 +1830,7 @@ private fun Phase4BenchmarkCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Phase 4 Laptop Brain Benchmark",
+                    text = "Ollama benchmark",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 StatusChip(
@@ -2513,7 +1842,7 @@ private fun Phase4BenchmarkCard(
             }
 
             Text(
-                text = "POST /api/chat → $baseUrl ($modelId) · zero API key · 1 tool call/turn.",
+                text = "Test $modelId on $baseUrl. The model proposes one action on a simulated screen.",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2534,13 +1863,13 @@ private fun Phase4BenchmarkCard(
             )
             BenchmarkToggleRow(
                 title = "Vision mode",
-                subtitle = "Always attach 540 px JPEG even when UI tree has >= 4 nodes.",
+                subtitle = "Attach a generated image of the simulated screen. Screen sharing is never used here.",
                 checked = state.visionModeEnabled,
                 onCheckedChange = onVisionToggled,
             )
             BenchmarkToggleRow(
                 title = "Sparse tree (<4 nodes)",
-                subtitle = "Sends 2-node synthetic tree to trigger automatic JPEG attachment.",
+                subtitle = "Use a synthetic two-item screen to test automatic screenshot attachment.",
                 checked = state.useSparseTree,
                 onCheckedChange = onSparseToggled,
             )
@@ -2663,7 +1992,11 @@ private fun BenchmarkToggleRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().toggleable(
+            value = checked,
+            role = Role.Switch,
+            onValueChange = onCheckedChange,
+        ).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -2682,10 +2015,15 @@ private fun BenchmarkToggleRow(
         Spacer(modifier = Modifier.width(8.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
         )
     }
 }
+
+private val ScreenCaptureState.running: Boolean
+    get() = serviceState == CaptureServiceState.ACTIVE ||
+        serviceState == CaptureServiceState.PAUSED_SECURE ||
+        serviceState == CaptureServiceState.STARTING
 
 @Composable
 private fun Phase3VisionTestCard(
@@ -2696,9 +2034,7 @@ private fun Phase3VisionTestCard(
     onFlagSecureDemoToggled: (Boolean) -> Unit,
 ) {
     val palette = LocalStatusPalette.current
-    val isRunning = state.serviceState == CaptureServiceState.ACTIVE ||
-        state.serviceState == CaptureServiceState.PAUSED_SECURE ||
-        state.serviceState == CaptureServiceState.STARTING
+    val isRunning = state.running
 
     val (chipContainer, chipContent, chipDot) = when (state.serviceState) {
         CaptureServiceState.ACTIVE -> Triple(palette.okContainer, palette.okContent, palette.okDot)
@@ -2724,7 +2060,7 @@ private fun Phase3VisionTestCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Phase 3 Vision Test",
+                    text = "Vision test",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 StatusChip(
@@ -2736,7 +2072,7 @@ private fun Phase3VisionTestCard(
             }
 
             Text(
-                text = "MediaProjection (540 px short edge via WindowMetrics, <= 1 FPS, 16×16 luma diff, JPEG q=65). Single-use consent token.",
+                text = "Android asks before screen capture starts. During tasks, Drago may send screenshots to your chosen AI provider.",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2764,12 +2100,12 @@ private fun Phase3VisionTestCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "FLAG_SECURE Demo",
+                        text = "Protect this window",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        text = "Sets FLAG_SECURE on this window. Use Single-app capture to test onCapturedContentVisibilityChanged(false).",
+                        text = "Enable FLAG_SECURE to test how Drago responds when Android hides screen content.",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2896,7 +2232,7 @@ private fun Phase2OverlayLabCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Phase 2 Overlay Lab",
+                    text = "Overlay lab",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 StatusChip(
@@ -2908,7 +2244,7 @@ private fun Phase2OverlayLabCard(
             }
 
             Text(
-                text = "Two trusted TYPE_ACCESSIBILITY_OVERLAY windows: non-touchable AnnotationCanvasView + edge-docked FLAG_NOT_FOCUSABLE ControlPillView (tap/swipe handle = Expand · long-press handle = STOP · drag = Move/Switch edge).",
+                text = "Tap the edge handle to expand controls. Drag to reposition it or hold to stop. Screen annotations let taps pass through.",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2964,7 +2300,7 @@ private fun Phase2OverlayLabCard(
                     onClick = onClearAnnotations,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Clear Annotations")
+                    Text("Clear")
                 }
                 OutlinedButton(
                     onClick = onToggleMicMute,
@@ -3009,7 +2345,7 @@ private fun Phase2OverlayLabCard(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        text = "Mic: ${if (state.micMuted) "Muted" else "Live"} · Mic-Tap: ${state.micTapCount} · STOP: ${state.stopCount} · Text-Cmd: ${state.textCommandCount} · Active: ${state.activeAnnotationCount}${if (state.captionVisible) " + caption" else ""}",
+                        text = "Mic: ${if (state.micMuted) "Muted" else "Unmuted"} · Mic-Tap: ${state.micTapCount} · STOP: ${state.stopCount} · Text-Cmd: ${state.textCommandCount} · Active: ${state.activeAnnotationCount}${if (state.captionVisible) " + caption" else ""}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -3020,7 +2356,7 @@ private fun Phase2OverlayLabCard(
                     )
                     if (state.lastSubmittedCommand != null) {
                         Text(
-                            text = "Last stub cmd: \"${state.lastSubmittedCommand}\"",
+                            text = "Last command · \"${CredentialRedactor.redact(state.lastSubmittedCommand)}\"",
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -3059,7 +2395,8 @@ private fun Phase1DiagnosticCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Phase 1 Diagnostic",
+                    text = "Accessibility diagnostics",
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 StatusChip(
@@ -3071,7 +2408,7 @@ private fun Phase1DiagnosticCard(
             }
 
             Text(
-                text = "Prunes rootInActiveWindow (max 60 nodes, 0..1000 bounds, IME detection, password redaction) and tests live GestureExecutor actions.",
+                text = "Inspect the visible screen after a three-second delay. The redacted tree appears here. Only counts go to Logcat.",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -3091,7 +2428,7 @@ private fun Phase1DiagnosticCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Capturing in ${state.dumpCountdownSec}s…")
                 } else {
-                    Text("Dump Pruned Tree (3s delay)")
+                    Text("Inspect screen in 3 seconds")
                 }
             }
 
@@ -3104,13 +2441,13 @@ private fun Phase1DiagnosticCard(
                     enabled = !state.selfTapRunning,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(if (state.selfTapRunning) "Tapping…" else "Test Self-Tap")
+                    Text(if (state.selfTapRunning) "Tapping…" else "Test tap")
                 }
                 OutlinedButton(
                     onClick = onResetStuckTouch,
                     enabled = !state.resetTouchRunning,
                 ) {
-                    Text(if (state.resetTouchRunning) "Resetting…" else "Reset Stuck Touch")
+                    Text(if (state.resetTouchRunning) "Resetting…" else "Reset touch")
                 }
             }
 
@@ -3234,16 +2571,16 @@ private fun PermissionsStatusCard(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "System & Permissions",
+                text = "System and permissions",
                 style = MaterialTheme.typography.titleMedium,
             )
 
             StatusActionRow(
-                title = "Accessibility Service",
+                title = "Accessibility service",
                 subtitle = if (uiState.accessibilityEnabled) {
                     "Service enabled in system settings"
                 } else {
-                    "Required for UI tree pruning and gesture execution"
+                    "Required to read the screen and carry out actions"
                 },
                 chipLabel = if (uiState.accessibilityEnabled) "Enabled" else "Disabled",
                 isReady = uiState.accessibilityEnabled,
@@ -3255,18 +2592,18 @@ private fun PermissionsStatusCard(
             )
             if (!uiState.accessibilityEnabled || !uiState.diagnostic.serviceBound) {
                 Text(
-                    text = "After an app update on HyperOS, toggle Accessibility OFF → ON if it doesn't respond.",
+                    text = "Drago Ascends needs a connected Accessibility service to perform actions.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             StatusActionRow(
-                title = "RECORD_AUDIO",
+                title = "Microphone",
                 subtitle = if (uiState.audioPermissionGranted) {
                     "Microphone access granted"
                 } else {
-                    "Needed for future voice interaction"
+                    "Required only for voice commands"
                 },
                 chipLabel = if (uiState.audioPermissionGranted) "Granted" else "Missing",
                 isReady = uiState.audioPermissionGranted,
@@ -3285,14 +2622,14 @@ private fun PermissionsStatusCard(
 
             val notifReady = uiState.notificationsPermissionGranted || !uiState.notificationsRuntimeRequired
             StatusActionRow(
-                title = "POST_NOTIFICATIONS",
+                title = "Notifications",
                 subtitle = when {
-                    !uiState.notificationsRuntimeRequired -> "Runtime prompt not required on Android 12"
+                    !uiState.notificationsRuntimeRequired -> "Android 12 does not require notification permission"
                     uiState.notificationsPermissionGranted -> "Notifications allowed"
-                    else -> "Needed for foreground MediaProjection notification"
+                    else -> "Show controls for ongoing voice and screen capture sessions"
                 },
                 chipLabel = when {
-                    !uiState.notificationsRuntimeRequired -> "Not Req."
+                    !uiState.notificationsRuntimeRequired -> "Optional"
                     uiState.notificationsPermissionGranted -> "Granted"
                     else -> "Missing"
                 },
@@ -3424,203 +2761,6 @@ private fun StatusChip(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-            )
-        }
-    }
-}
-
-@Composable
-private fun LaptopServerCard(
-    uiState: DashboardUiState,
-    onBaseUrlChanged: (String) -> Unit,
-    onModelIdChanged: (String) -> Unit,
-    onPingOllama: () -> Unit,
-) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "Laptop Ollama Server",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                text = "Default loopback uses `adb reverse tcp:11434 tcp:11434`. Health check probes GET /api/tags.",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            OutlinedTextField(
-                value = uiState.baseUrl,
-                onValueChange = onBaseUrlChanged,
-                label = { Text("Base URL") },
-                placeholder = { Text(ServerConfig.DEFAULT_OLLAMA_BASE_URL) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = uiState.modelId,
-                onValueChange = onModelIdChanged,
-                label = { Text("Model ID") },
-                placeholder = { Text(ServerConfig.DEFAULT_MODEL_ID) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ServerConfig.SUGGESTED_MODELS.forEach { preset ->
-                    FilterChip(
-                        selected = uiState.modelId.trim().equals(preset, ignoreCase = true),
-                        onClick = { onModelIdChanged(preset) },
-                        label = { Text(preset) },
-                    )
-                }
-            }
-
-            val isPinging = uiState.pingState is PingUiState.Pinging
-            Button(
-                onClick = onPingOllama,
-                enabled = !isPinging,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (isPinging) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Pinging /api/tags...")
-                } else {
-                    Text("Ping Laptop Ollama")
-                }
-            }
-
-            if (uiState.pingState is PingUiState.Completed) {
-                PingResultBanner(result = uiState.pingState.result)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PingResultBanner(result: OllamaPingResult) {
-    val palette = LocalStatusPalette.current
-
-    when (result) {
-        is OllamaPingResult.Success -> {
-            val modelOk = result.targetModelFound
-            Surface(
-                color = if (modelOk) palette.okContainer else palette.warnContainer,
-                contentColor = if (modelOk) palette.okContent else palette.warnContent,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = if (modelOk) {
-                            "Reachable · ${result.latencyMs} ms · ${result.targetModel} ready"
-                        } else {
-                            "Reachable · ${result.latencyMs} ms · ${result.targetModel} not found"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = result.url,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Text(
-                        text = if (result.models.isEmpty()) {
-                            "Installed models: (none returned)"
-                        } else {
-                            "Installed models (${result.models.size}): ${result.models.joinToString(", ")}"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-        }
-
-        is OllamaPingResult.Failure -> {
-            Surface(
-                color = palette.errorContainer,
-                contentColor = palette.errorContent,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "Ping failed",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (result.url != null) {
-                        Text(
-                            text = result.url,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                    Text(
-                        text = result.message,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GesturePacingCard(
-    selectedPacing: GesturePacing,
-    onPacingSelected: (GesturePacing) -> Unit,
-) {
-    val options = GesturePacing.entries
-
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "Gesture Pacing",
-                style = MaterialTheme.typography.titleMedium,
-            )
-
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                options.forEachIndexed { index, pacing ->
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                        onClick = { onPacingSelected(pacing) },
-                        selected = pacing == selectedPacing,
-                        label = {
-                            Text(
-                                text = pacing.label,
-                                maxLines = 1,
-                            )
-                        },
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = selectedPacing.description,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

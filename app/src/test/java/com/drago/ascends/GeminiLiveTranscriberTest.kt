@@ -237,9 +237,28 @@ class GeminiLiveTranscriberTest {
             assertTrue(errInBand.fallbackEligible)
             assertFalse(errInBand.message!!.contains(fakeKey))
             assertFalse(errInBand.message!!.contains("AQ.LiveSecretToken999"))
-            assertTrue(errInBand.message!!.contains("[REDACTED_KEY]"))
+            assertTrue(errInBand.message!!.contains("404"))
+            assertFalse(errInBand.message!!.contains("Model missing"))
         } finally {
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun refusesUntrustedWebSocketsAndDisablesRedirectsForCredentialHeaders() = runBlocking {
+        val samples = shortArrayOf(1, 2, 3)
+        listOf("wss://other.example/live", "ws://generativelanguage.googleapis.com/live", "ws://localhost/?key=secret").forEach {
+            val error = GeminiLiveTranscriber(wsUrl = it).transcribePcm(samples, "mock-key").exceptionOrNull()
+            assertTrue(error is GeminiLiveTranscriber.LiveTranscriptionException && !error.fallbackEligible)
+        }
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", server.url("/other")))
+            server.enqueue(MockResponse().setResponseCode(400))
+            val client = GeminiLiveTranscriber(wsUrl = server.url("/live").toString().replaceFirst("http://", "ws://"))
+            val failure = client.transcribePcm(samples, "mock-key").exceptionOrNull()
+            assertTrue(failure is GeminiLiveTranscriber.LiveTranscriptionException && failure.httpCode == 302)
+            assertEquals(1, server.requestCount)
         }
     }
 }

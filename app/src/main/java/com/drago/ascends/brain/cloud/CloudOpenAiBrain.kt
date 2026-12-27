@@ -10,6 +10,8 @@ import com.drago.ascends.brain.laptop.MobileUseToolSchema
 import com.drago.ascends.brain.laptop.ToolParseResult
 import com.drago.ascends.core.model.CloudApiPreset
 import com.drago.ascends.core.model.ScreenObservation
+import com.drago.ascends.core.network.ModelEndpoint
+import com.drago.ascends.safety.CredentialRedactor
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -33,12 +35,10 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -46,7 +46,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * Optional OpenAI-compatible Cloud [AgentBrain] (`POST {baseUrl}/chat/completions`).
- * Reuses [MobileUseToolSchema] (8 tools + tightened tutor/action instruction),
+ * Reuses [MobileUseToolSchema] (9 tools + tutor/action instruction),
  * [LaptopOllamaBrain.buildUserPromptContent] (PromptSanitizer), and screenshot gating rules.
  *
  * Security: API keys are kept transiently in memory only and scrubbed from all logs & error events.
@@ -94,8 +94,8 @@ class CloudOpenAiBrain(
             latestUserGoal = null
             history.clear()
 
-            val effectiveModel = config.modelId?.takeIf { it.isNotBlank() } ?: CloudApiPreset.DEFAULT.defaultModel
-            logger("startSession id=$sessionId model=$effectiveModel vision=${config.visionModeEnabled} hasKey=${!config.apiKey.isNullOrBlank()}")
+            val effectiveModel = scrubApiKey(config.modelId?.takeIf { it.isNotBlank() } ?: CloudApiPreset.DEFAULT.defaultModel, config.apiKey)
+            logger("startSession id=$sessionId vision=${config.visionModeEnabled} hasKey=${!config.apiKey.isNullOrBlank()}")
             _events.emit(
                 BrainEvent.SessionStarted(
                     sessionId = sessionId!!,
@@ -138,6 +138,7 @@ class CloudOpenAiBrain(
         activeCall = null
         turnMutex.withLock {
             sessionActive = false
+            activeConfig = BrainSessionConfig()
             hasReceivedObservation = false
             latestUserGoal = null
             history.clear()
@@ -157,8 +158,8 @@ class CloudOpenAiBrain(
         apiKey: String,
     ): Result<String> = withContext(ioDispatcher) {
         val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
-            return@withContext Result.failure(IllegalArgumentException("API key is empty."))
+        keyError(cleanKey)?.let {
+            return@withContext Result.failure(IllegalArgumentException(it))
         }
         val url = buildChatCompletionsUrl(baseUrl).getOrElse { err ->
             return@withContext Result.failure(err)
@@ -192,15 +193,23 @@ class CloudOpenAiBrain(
             httpClient.newCall(request).execute().use { response ->
                 val elapsedMs = elapsedMillisSince(startNanos)
                 if (response.isSuccessful) {
-                    Result.success("Reachable · ${elapsedMs} ms · HTTP ${response.code} ($model)")
+                    // Login pages and generic HTTP 200 responses are not usable chat endpoints.
+                    val hasCompletion = runCatching {
+                        val root = json.parseToJsonElement(response.peekBody(65_536).string()).jsonObject
+                        val first = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
+                        first?.get("message") is JsonObject
+                    }.getOrDefault(false)
+                    if (hasCompletion) {
+                        Result.success(scrubApiKey("Connected · ${elapsedMs} ms · HTTP ${response.code} ($model)", cleanKey))
+                    } else {
+                        Result.failure(IllegalStateException("Unexpected response. Check the provider URL and model ID."))
+                    }
                 } else {
-                    val snippet = response.body?.string()?.take(180).orEmpty()
-                    val cleanSnippet = scrubApiKey(snippet, cleanKey)
-                    Result.failure(
-                        IllegalStateException("HTTP ${response.code}: ${cleanSnippet.ifBlank { response.message }}"),
-                    )
+                    Result.failure(IllegalStateException(httpError(response.code)))
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(IllegalStateException(scrubApiKey(e.message ?: e.javaClass.simpleName, cleanKey)))
         }
@@ -217,17 +226,12 @@ class CloudOpenAiBrain(
 
         val config = activeConfig
         val apiKey = config.apiKey?.trim().orEmpty()
-        if (apiKey.isEmpty()) {
-            _events.emit(
-                BrainEvent.Error(
-                    "Cloud API key is not configured. Add a key in Developer Diagnostics → Brain Provider.",
-                    recoverable = true,
-                ),
-            )
+        keyError(apiKey)?.let {
+            _events.emit(BrainEvent.Error(it, recoverable = true))
             return@withLock
         }
 
-        val baseUrl = config.baseUrl?.takeIf { it.isNotBlank() } ?: CloudApiPreset.DEFAULT.baseUrl
+        val baseUrl = config.baseUrl ?: CloudApiPreset.DEFAULT.baseUrl
         val modelId = config.modelId?.takeIf { it.isNotBlank() } ?: CloudApiPreset.DEFAULT.defaultModel
         val url = buildChatCompletionsUrl(baseUrl).getOrElse { err ->
             _events.emit(BrainEvent.Error(scrubApiKey(err.message ?: "Invalid API base URL.", apiKey), recoverable = true))
@@ -276,7 +280,7 @@ class CloudOpenAiBrain(
             systemPrompt = systemPrompt,
             messages = history,
         )
-        logger("POST ${url.host}${url.encodedPath} model=$modelId image=$attachImage nodes=${observation?.nodes?.size ?: 0}")
+        logger("Cloud request image=$attachImage nodes=${observation?.nodes?.size ?: 0}")
 
         val request = Request.Builder()
             .url(url)
@@ -314,8 +318,7 @@ class CloudOpenAiBrain(
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    val snippet = response.body?.string()?.take(240).orEmpty()
-                    val safeMsg = scrubApiKey("Cloud API HTTP ${response.code}: ${snippet.ifBlank { response.message }}", apiKey)
+                    val safeMsg = httpError(response.code)
                     logger(safeMsg)
                     _events.emit(BrainEvent.Error(safeMsg, recoverable = true))
                     return
@@ -329,17 +332,26 @@ class CloudOpenAiBrain(
                 if (contentType.contains("text/event-stream")) {
                     val source = body.source()
                     val partialCalls = mutableMapOf<Int, Triple<String?, StringBuilder, StringBuilder>>()
+                    var complete = false
                     while (!source.exhausted()) {
                         val line = source.readUtf8Line() ?: break
                         if (!line.startsWith("data:")) continue
                         val data = line.removePrefix("data:").trim()
                         if (data.isEmpty()) continue
-                        if (data == "[DONE]") break
+                        if (data == "[DONE]") {
+                            complete = true
+                            break
+                        }
 
                         val chunk = try {
                             json.parseToJsonElement(data).jsonObject
                         } catch (_: Exception) {
-                            continue
+                            _events.emit(BrainEvent.Error("Malformed response from the cloud provider."))
+                            return
+                        }
+                        if (chunk["error"] is JsonObject) {
+                            _events.emit(BrainEvent.Error("The provider interrupted the response. Please try again."))
+                            return
                         }
                         if (ttftMs == null) ttftMs = elapsedMillisSince(startNanos)
 
@@ -350,7 +362,16 @@ class CloudOpenAiBrain(
                         }
 
                         val choices = chunk["choices"] as? JsonArray ?: continue
-                        val delta = (choices.firstOrNull() as? JsonObject)?.get("delta") as? JsonObject ?: continue
+                        val choice = choices.firstOrNull() as? JsonObject ?: continue
+                        val finish = (choice["finish_reason"] as? JsonPrimitive)?.contentOrNull
+                        if (finish != null) {
+                            if (finish !in COMPLETE_FINISH_REASONS) {
+                                _events.emit(BrainEvent.Error("The provider stopped before completing the response."))
+                                return
+                            }
+                            complete = true
+                        }
+                        val delta = choice["delta"] as? JsonObject ?: continue
                         val deltaContent = (delta["content"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                         if (deltaContent.isNotEmpty()) {
                             contentBuilder.append(deltaContent)
@@ -373,6 +394,10 @@ class CloudOpenAiBrain(
                             }
                         }
                     }
+                    if (!complete) {
+                        _events.emit(BrainEvent.Error("Cloud response ended early. Please try again."))
+                        return
+                    }
                     partialCalls.toSortedMap().values.forEach { (id, nameBuf, argsBuf) ->
                         val name = nameBuf.toString().trim()
                         if (name.isNotEmpty()) {
@@ -393,6 +418,11 @@ class CloudOpenAiBrain(
                         completionTokens = (usage["completion_tokens"] as? JsonPrimitive)?.intOrNull ?: 0
                     }
                     val firstChoice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
+                    val finish = (firstChoice?.get("finish_reason") as? JsonPrimitive)?.contentOrNull
+                    if (finish != null && finish !in COMPLETE_FINISH_REASONS) {
+                        _events.emit(BrainEvent.Error("The provider stopped before completing the response."))
+                        return
+                    }
                     val msgObj = firstChoice?.get("message") as? JsonObject
                     val textContent = (msgObj?.get("content") as? JsonPrimitive)?.contentOrNull.orEmpty()
                     if (textContent.isNotEmpty()) {
@@ -438,8 +468,8 @@ class CloudOpenAiBrain(
             )
             logger("Cloud telemetry ttft=${telemetry.ttftMs}ms total=${telemetry.totalMs}ms promptTok=$promptTokens outTok=$completionTokens img=$usedImage")
             _events.emit(telemetry)
-        } catch (_: CancellationException) {
-            logger("Cloud API turn cancelled")
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SocketTimeoutException) {
             _events.emit(BrainEvent.Error("Timed out waiting for Cloud API.", recoverable = true))
         } catch (_: UnknownHostException) {
@@ -451,9 +481,8 @@ class CloudOpenAiBrain(
                 val safeMsg = scrubApiKey("Cloud API network error: ${e.message ?: "IO error"}", apiKey)
                 _events.emit(BrainEvent.Error(safeMsg, recoverable = true))
             }
-        } catch (e: Exception) {
-            val safeMsg = scrubApiKey("Cloud API error: ${e.message ?: e.javaClass.simpleName}", apiKey)
-            _events.emit(BrainEvent.Error(safeMsg, recoverable = true))
+        } catch (_: Exception) {
+            _events.emit(BrainEvent.Error("Unexpected provider response. Check the base URL and model ID."))
         } finally {
             if (activeCall === call) activeCall = null
         }
@@ -471,7 +500,7 @@ class CloudOpenAiBrain(
                         history += CloudMessageRecord(role = "assistant", text = "[Called tool: ${parsed.toolName}]")
                         trimHistory()
                     }
-                    logger("Proposed action: ${parsed.action}")
+                    logger("Proposed tool: ${parsed.toolName}")
                     _events.emit(
                         BrainEvent.ActionProposed(
                             action = parsed.action,
@@ -481,8 +510,8 @@ class CloudOpenAiBrain(
                     )
                 }
                 is ToolParseResult.Invalid -> {
-                    logger("Malformed cloud tool call: ${parsed.reason}")
-                    _events.emit(BrainEvent.Error(parsed.reason, recoverable = true))
+                    logger("Malformed cloud tool call")
+                    _events.emit(BrainEvent.Error(scrubApiKey(parsed.reason, activeConfig.apiKey), recoverable = true))
                 }
             }
             return
@@ -499,7 +528,7 @@ class CloudOpenAiBrain(
                 )
             }
             is ToolParseResult.Invalid -> {
-                _events.emit(BrainEvent.Error(fallback.reason, recoverable = true))
+                _events.emit(BrainEvent.Error(scrubApiKey(fallback.reason, activeConfig.apiKey), recoverable = true))
             }
             null -> {
                 _events.emit(
@@ -588,58 +617,39 @@ class CloudOpenAiBrain(
     companion object {
         private const val TAG = "LocalServerBrain"
         private const val MAX_HISTORY_MESSAGES = 10
+        private val COMPLETE_FINISH_REASONS = setOf("stop", "tool_calls", "function_call")
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-        // ICU-safe regexes (zero braces).
-        private val BEARER_REGEX = Regex("Bearer\\s+\\S+", RegexOption.IGNORE_CASE)
-        private val KEY_PATTERN_REGEX = Regex("\\b(sk-[A-Za-z0-9_\\-]+|AIza[A-Za-z0-9_\\-]+|gsk_[A-Za-z0-9_\\-]+)\\b")
+        fun keyError(key: String): String? = when {
+            key.isBlank() -> "Add a key in Settings → AI connection → Cloud API."
+            key.any { it !in '!'..'~' } -> "Enter the API key without spaces, line breaks or a Bearer prefix."
+            else -> null
+        }
+
+        // Never echo provider error bodies. They can contain credentials, prompts and screen text.
+        private fun httpError(code: Int): String {
+            val hint = when (code) {
+                in 300..399 -> "Redirect blocked. Enter the provider's final URL."
+                401, 403 -> "Check your API key and model access."
+                400, 404, 422 -> "Check the base URL, model ID and tool support."
+                429 -> "Check your quota or wait before trying again."
+                in 500..599 -> "The provider is unavailable. Try again shortly."
+                else -> "The provider rejected the request."
+            }
+            return "Cloud API HTTP $code. $hint"
+        }
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .callTimeout(90, TimeUnit.SECONDS)
             .build()
 
-        fun buildChatCompletionsUrl(rawBaseUrl: String): Result<HttpUrl> {
-            val trimmed = rawBaseUrl.trim()
-            if (trimmed.isEmpty()) {
-                return Result.failure(IllegalArgumentException("Cloud API base URL cannot be empty."))
-            }
-            val parsed = trimmed.toHttpUrlOrNull()
-                ?: return Result.failure(IllegalArgumentException("Enter a valid https:// or http:// Cloud API URL."))
+        fun buildChatCompletionsUrl(rawBaseUrl: String): Result<HttpUrl> = ModelEndpoint.cloudChat(rawBaseUrl)
 
-            val segments = parsed.pathSegments.toMutableList()
-            while (segments.isNotEmpty() && segments.last().isEmpty()) {
-                segments.removeAt(segments.lastIndex)
-            }
-            val alreadyEndsWithChatCompletions = segments.size >= 2 &&
-                segments[segments.lastIndex - 1].equals("chat", ignoreCase = true) &&
-                segments.last().equals("completions", ignoreCase = true)
-
-            val builder = parsed.newBuilder()
-                .encodedPath("/")
-                .query(null)
-                .fragment(null)
-            for (segment in segments) {
-                builder.addPathSegment(segment)
-            }
-            if (!alreadyEndsWithChatCompletions) {
-                builder.addPathSegment("chat")
-                builder.addPathSegment("completions")
-            }
-            return Result.success(builder.build())
-        }
-
-        fun scrubApiKey(message: String, apiKey: String?): String {
-            var out = message
-            val cleanKey = apiKey?.trim().orEmpty()
-            if (cleanKey.length >= 4) {
-                out = out.replace(cleanKey, "[REDACTED_KEY]")
-            }
-            out = BEARER_REGEX.replace(out) { "Bearer [REDACTED_KEY]" }
-            out = KEY_PATTERN_REGEX.replace(out) { "[REDACTED_KEY]" }
-            return out
-        }
+        fun scrubApiKey(message: String, apiKey: String?): String =
+            CredentialRedactor.redact(message, marker = "[REDACTED_KEY]", apiKey = apiKey)
     }
 }

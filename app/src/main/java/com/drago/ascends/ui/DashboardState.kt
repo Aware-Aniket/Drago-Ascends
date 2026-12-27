@@ -116,6 +116,7 @@ data class DashboardUiState(
     val cloudBaseUrl: String = CloudApiPreset.DEFAULT.baseUrl,
     val cloudModelId: String = CloudApiPreset.DEFAULT.defaultModel,
     val hasApiKey: Boolean = false,
+    val savedKeyOrigins: Set<String> = emptySet(),
     val apiTestState: ApiTestUiState = ApiTestUiState.Idle,
     val apiKeyPromptNotice: String? = null,
     val expandDiagnosticsNonce: Int = 0,

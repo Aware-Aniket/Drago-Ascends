@@ -67,12 +67,11 @@ class ControlPillView(
     private val handleLongPressRunnable = Runnable {
         if (!isDragging && currentDockMode == PillDockMode.COLLAPSED) {
             longPressTriggered = true
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            onHandleLongPressStop()
+            edgeHandleView.performLongClick()
         }
     }
 
-    private val edgeHandleView: FrameLayout
+    private lateinit var edgeHandleView: FrameLayout
     private val handleStatusBars: SegmentedEdgeBarsView
     private val expandedContainer: FrameLayout
     private val accentRail: View
@@ -99,8 +98,13 @@ class ControlPillView(
         edgeHandleView = FrameLayout(context).apply {
             layoutParams = LayoutParams(dp(HANDLE_WIDTH_DP), dp(HANDLE_HEIGHT_DP))
             isClickable = true
-            isFocusable = false
+            isFocusable = true
             addView(handleStatusBars)
+            setOnClickListener { onExpandClick() }
+            setOnLongClickListener {
+                onHandleLongPressStop()
+                true
+            }
             setOnTouchListener { _, ev -> handleCollapsedTouch(ev) }
         }
         addView(edgeHandleView)
@@ -167,14 +171,14 @@ class ControlPillView(
         }
 
         stopButton = TextView(context).apply {
-            text = "STOP"
+            setText(R.string.stop)
             contentDescription = "Stop agent and clear overlays"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.06f
             setTextColor(Color.parseColor("#FCA5A5"))
             gravity = Gravity.CENTER
-            minHeight = dp(30)
+            minHeight = dp(44)
             setPadding(dp(11), dp(4), dp(11), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -195,8 +199,8 @@ class ControlPillView(
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            minWidth = dp(24)
-            minHeight = dp(32)
+            minWidth = dp(32)
+            minHeight = dp(44)
             setPadding(dp(5), dp(0), dp(5), dp(2))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -237,7 +241,6 @@ class ControlPillView(
         val accent = state.colorArgb
         val isIdle = state == OverlayVisualState.IDLE
         val isListeningHot = !micMuted && state == OverlayVisualState.LISTENING
-        val isPaused = state == OverlayVisualState.PAUSED || micMuted
         val isStopped = state == OverlayVisualState.STOPPED
 
         // Collapsed segmented handle.
@@ -293,7 +296,7 @@ class ControlPillView(
         )
 
         // Mic button styling.
-        micButton.setImageResource(if (isPaused && micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic_on)
+        micButton.setImageResource(if (micMuted) R.drawable.ic_mic_off else R.drawable.ic_mic_on)
         micButton.imageTintList = ColorStateList.valueOf(
             when {
                 micMuted || state == OverlayVisualState.PAUSED -> Color.parseColor("#F59E0B")
@@ -336,7 +339,7 @@ class ControlPillView(
             state == OverlayVisualState.THINKING ||
             state == OverlayVisualState.ACTING ||
             state == OverlayVisualState.PAUSED
-        stopButton.text = if (isStopped) "■" else "STOP"
+        stopButton.setText(R.string.stop)
         stopButton.setTextColor(
             when {
                 isStopped -> Color.parseColor("#94A3B8")
@@ -506,7 +509,7 @@ class ControlPillView(
                     isDragging = false
                     onDragEnd(dx, dy, ev.rawX, ev.rawY, false)
                 } else {
-                    onExpandClick()
+                    edgeHandleView.performClick()
                 }
                 return true
             }
@@ -601,13 +604,13 @@ class ControlPillView(
         setImageResource(iconRes)
         contentDescription = description
         imageTintList = ColorStateList.valueOf(Color.parseColor("#CBD5E1"))
-        setPadding(dp(7), dp(7), dp(7), dp(7))
+        setPadding(dp(10), dp(10), dp(10), dp(10))
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.argb(24, 255, 255, 255))
             setStroke(dp(1), Color.parseColor("#252B3B"))
         }
-        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
             marginStart = dp(4)
         }
         setOnClickListener { onClick() }
@@ -680,7 +683,7 @@ class ControlPillView(
     }
 
     companion object {
-        private const val HANDLE_WIDTH_DP = 16
+        private const val HANDLE_WIDTH_DP = 22
         private const val HANDLE_HEIGHT_DP = 76
     }
 }

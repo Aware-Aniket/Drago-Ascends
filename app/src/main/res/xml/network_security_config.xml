@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Release build blocks cleartext HTTP globally; debug overlay allows loopback + LAN dev Ollama. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
+    <!-- USB port forwarding for a local Ollama server. Other hosts require TLS. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
 </network-security-config>

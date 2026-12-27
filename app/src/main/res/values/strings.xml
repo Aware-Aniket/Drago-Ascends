@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Drago Ascends</string>
+    <string name="stop">STOP</string>
+    <string name="risk_label">SAFETY PAUSE · %1$s RISK</string>
+    <string name="seconds_remaining">%1$ds</string>
+    <string name="confirmation_timeout">No response means deny. Press Volume Down twice to stop.</string>
+    <string name="deny">Deny</string>
+    <string name="allow_once">Allow once</string>
     <string name="accessibility_service_label">Drago Ascends</string>
-    <string name="accessibility_service_description">Reads visible UI hierarchy with password redaction, enforces synchronous SafetyGate checks with a 5s confirmation modal, renders trusted TYPE_ACCESSIBILITY_OVERLAY controls, and listens for double-press Volume Down emergency stop (Phase 6).</string>
+    <string name="accessibility_service_description">Drago Ascends reads visible controls and text, then taps, types or scrolls to follow your commands. Screen details go to your selected AI provider during a task. Stop with the floating control or press Volume Down twice.</string>
     <string name="quick_settings_tile_label">Drago Ascends</string>
 </resources>

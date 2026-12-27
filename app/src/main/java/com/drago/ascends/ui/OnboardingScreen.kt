@@ -1,395 +1,204 @@
 package com.drago.ascends.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drago.ascends.R
-import com.drago.ascends.ui.theme.AstralCyan
 import com.drago.ascends.ui.theme.DragoTextPrimary
 import com.drago.ascends.ui.theme.DragoTextSecondary
 import com.drago.ascends.ui.theme.EmeraldAct
 import com.drago.ascends.ui.theme.HairlineRim
 import com.drago.ascends.ui.theme.MoltenAmber
-import com.drago.ascends.ui.theme.MoltenAmberBright
 import com.drago.ascends.ui.theme.ObsidianVoid
 
-/**
- * First-run Onboarding matching `295632896_1798251674250099.png` (zero Gemini sparkle).
- */
 @Composable
-fun OnboardingScreen(
+internal fun OnboardingScreen(
     uiState: DashboardUiState,
     onRequestAudioPermission: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
-    onContinue: () -> Unit,
+    onConnect: () -> Unit,
     onSkip: () -> Unit,
 ) {
     val entrance = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        entrance.animateTo(1f, animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing))
-    }
-    val infinite = rememberInfiniteTransition(label = "onboardingGlow")
-    val glowPulse by infinite.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "glowPulse",
-    )
-    val ctaGlow by infinite.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "ctaGlow",
-    )
-
-    Column(
+    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(420)) }
+    val bound = uiState.accessibilityEnabled && uiState.diagnostic.serviceBound
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianVoid)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .background(Brush.verticalGradient(listOf(MoltenAmber.copy(alpha = 0.06f), Color.Transparent)))
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        // Top 3-dot pager indicator (amber active dot).
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(MoltenAmber),
-            )
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF252B3B)),
-            )
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF252B3B)),
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(0.6f))
-
-        // Hero dragon head shield crest with subtle breathing amber/cyan radial glow.
-        Box(
+        val crestSize = (maxHeight * 0.28f).coerceIn(116.dp, 222.dp)
+        Column(
             modifier = Modifier
-                .size(228.dp)
-                .graphicsLayer {
-                    alpha = entrance.value
-                    translationY = (1f - entrance.value) * 32f
-                    val s = 0.94f + 0.06f * entrance.value
-                    scaleX = s
-                    scaleY = s
-                },
-            contentAlignment = Alignment.Center,
+                .widthIn(max = 480.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val c = Offset(size.width / 2f, size.height / 2f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            MoltenAmber.copy(alpha = 0.24f * glowPulse.coerceAtMost(1f)),
-                            AstralCyan.copy(alpha = 0.12f),
-                            Color.Transparent,
-                        ),
-                        center = c,
-                        radius = (size.minDimension * 0.48f * glowPulse).coerceAtMost(size.minDimension * 0.56f),
-                    ),
-                    radius = (size.minDimension * 0.48f * glowPulse).coerceAtMost(size.minDimension * 0.56f),
-                    center = c,
-                )
-            }
             Image(
                 painter = painterResource(R.drawable.drago_crest_onboarding),
-                contentDescription = "Drago guardian shield crest",
+                contentDescription = null,
                 modifier = Modifier
-                    .size(214.dp)
-                    .radialFeatherMask(innerStop = 0.74f, outerStop = 0.99f),
-            )
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Text(
-            text = "Meet Drago.",
-            style = MaterialTheme.typography.displaySmall.copy(fontSize = 36.sp),
-            color = DragoTextPrimary,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = "Your private, hands-free Android guardian. Local by default, auto-pauses on sensitive screens.",
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-            color = DragoTextSecondary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        )
-
-        Spacer(modifier = Modifier.height(28.dp))
-
-        // Grouped checklist card with HairlineRim dividers.
-        DragoGlassCard {
-            OnboardingCheckRow(
-                title = if (uiState.audioPermissionGranted) "Microphone ready" else "Enable Microphone",
-                subtitle = "Offline Vosk · Zero chimes",
-                leading = {
-                    if (uiState.audioPermissionGranted) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .border(1.8.dp, EmeraldAct, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_drago_check),
-                                contentDescription = null,
-                                tint = EmeraldAct,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .border(2.dp, MoltenAmber, CircleShape)
-                                .background(MoltenAmber.copy(alpha = 0.2f)),
-                        )
+                    .size(crestSize)
+                    .graphicsLayer {
+                        alpha = entrance.value
+                        translationY = (1f - entrance.value) * 14.dp.toPx()
                     }
-                },
-                trailingText = if (uiState.audioPermissionGranted) null else "Grant",
-                onClick = if (uiState.audioPermissionGranted) null else onRequestAudioPermission,
+                    .radialFeatherMask(innerStop = 0.74f),
             )
-
-            HorizontalDivider(thickness = 1.dp, color = HairlineRim)
-
-            val a11yReady = uiState.accessibilityEnabled && uiState.diagnostic.serviceBound
-            OnboardingCheckRow(
-                title = if (a11yReady) "Accessibility active" else "Enable Accessibility",
-                subtitle = if (a11yReady) "Bound and ready" else null,
-                leading = {
-                    if (a11yReady) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .border(1.8.dp, EmeraldAct, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_drago_check),
-                                contentDescription = null,
-                                tint = EmeraldAct,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .border(2.dp, MoltenAmber, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(MoltenAmber),
-                            )
-                        }
-                    }
-                },
-                trailingText = if (a11yReady) null else "Turn on",
-                onClick = if (a11yReady) null else onOpenAccessibilitySettings,
-            )
-
-            HorizontalDivider(thickness = 1.dp, color = HairlineRim)
-
-            OnboardingCheckRow(
-                title = "Auto-pause protection",
-                subtitle = "UPI, passwords & Vol-Down ×2",
-                leading = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_drago_shield),
-                        contentDescription = null,
-                        tint = DragoTextSecondary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                },
-                trailingText = null,
-                onClick = null,
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        // Full-width glowing MoltenAmber pill CTA with subtle ambient pulse.
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .height(54.dp)
-                    .graphicsLayer { alpha = 0.35f * ctaGlow }
-                    .background(
-                        Brush.radialGradient(listOf(MoltenAmber, Color.Transparent)),
-                        shape = RoundedCornerShape(999.dp),
-                    ),
-            )
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onContinue),
-                shape = RoundedCornerShape(999.dp),
-                color = Color.Transparent,
-                shadowElevation = 10.dp,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(listOf(MoltenAmberBright, MoltenAmber)),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Continue",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                        ),
-                        color = ObsidianVoid,
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        TextButton(onClick = onSkip) {
             Text(
-                text = "Skip for now",
+                text = "Drago Ascends",
+                style = MaterialTheme.typography.displaySmall,
+                color = DragoTextPrimary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Type or say what you need. Drago reads the screen and works across your Android apps.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = DragoTextSecondary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(22.dp))
+            DragoGlassCard {
+                PermissionRow(
+                    icon = R.drawable.ic_drago_shield,
+                    title = "Accessibility",
+                    description = when {
+                        bound -> "Drago can read and interact with apps."
+                        uiState.accessibilityEnabled -> "Service disconnected. Review in Android settings."
+                        else -> "Enable Drago Ascends to let it read the screen and perform actions."
+                    },
+                    granted = bound,
+                    onClick = onOpenAccessibilitySettings,
+                )
+                HorizontalDivider(Modifier.padding(start = 64.dp), color = HairlineRim)
+                PermissionRow(
+                    icon = R.drawable.ic_mic_on,
+                    title = "Microphone",
+                    description = if (uiState.audioPermissionGranted) {
+                        "Available for voice commands."
+                    } else {
+                        "Optional. You can always type instead."
+                    },
+                    granted = uiState.audioPermissionGranted,
+                    onClick = onRequestAudioPermission,
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "When you run a task, your chosen AI provider receives your command and screen context.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = DragoTextSecondary,
+                textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.height(20.dp))
+            Button(
+                onClick = onConnect,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(
+                    text = "Connect AI",
+                    color = ObsidianVoid,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Icon(
+                    painterResource(R.drawable.ic_drago_arrow_forward),
+                    contentDescription = null,
+                    modifier = Modifier.padding(start = 8.dp).size(20.dp),
+                )
+            }
+            TextButton(onClick = onSkip, modifier = Modifier.fillMaxWidth()) {
+                Text("Explore first", color = DragoTextSecondary)
+            }
         }
     }
 }
 
 @Composable
-private fun OnboardingCheckRow(
+private fun PermissionRow(
+    icon: Int,
     title: String,
-    subtitle: String?,
-    leading: @Composable () -> Unit,
-    trailingText: String?,
-    onClick: (() -> Unit)?,
+    description: String,
+    granted: Boolean,
+    onClick: () -> Unit,
 ) {
+    val tint = if (granted) EmeraldAct else MoltenAmber
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 18.dp, vertical = 15.dp),
+            .then(if (granted) Modifier.semantics(mergeDescendants = true) {} else {
+                Modifier.clickable(role = Role.Button, onClick = onClick)
+            })
+            .padding(horizontal = 14.dp, vertical = 15.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) {
-            leading()
+        Box(
+            modifier = Modifier.size(38.dp).background(tint.copy(alpha = 0.1f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
-                color = DragoTextPrimary,
-            )
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
-                    color = DragoTextSecondary,
-                )
-            }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(description, style = MaterialTheme.typography.bodyMedium, color = DragoTextSecondary)
         }
-        if (trailingText != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = trailingText,
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
-                    color = MoltenAmber,
-                )
-                Icon(
-                    painter = painterResource(R.drawable.ic_drago_chevron_right),
-                    contentDescription = null,
-                    tint = MoltenAmber,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
+        Icon(
+            painterResource(if (granted) R.drawable.ic_drago_check else R.drawable.ic_drago_chevron_right),
+            contentDescription = if (granted) "Granted" else "Set up",
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
     }
 }

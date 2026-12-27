@@ -1,12 +1,13 @@
 package com.drago.ascends.orchestrator
 
+import com.drago.ascends.safety.CredentialRedactor
 import java.io.File
 import java.io.FileWriter
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
@@ -48,6 +49,8 @@ class TraceLogger(
         if (!tracesDir.exists()) {
             tracesDir.mkdirs()
         }
+        // The last session's file is no longer active and may be pruned, even with a limit of one.
+        currentFile = null
         pruneOldTraces(maxFiles = (maxFilesToKeep - 1).coerceAtLeast(0))
 
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(nowMs))
@@ -60,13 +63,29 @@ class TraceLogger(
     @Synchronized
     fun append(entry: TraceEntry): Int {
         val file = currentFile ?: return eventsWritten
-        val safeEntry = entry.copy(detail = entry.detail?.let(::scrubSecretsAndMedia))
-        val line = json.encodeToString(TraceEntry.serializer(), safeEntry)
-        FileWriter(file, true).use { writer ->
-            writer.append(line).append('\n')
-            writer.flush()
+        val detail = when (entry.eventType) {
+            "COMMAND_QUEUED", "GOAL_RECEIVED", "STEERING" -> null
+            "SESSION_END" -> entry.detail?.takeUnless { it.startsWith("Done:") }
+            else -> entry.detail
         }
-        eventsWritten += 1
+        val action = when {
+            entry.actionSummary?.startsWith("Done:") == true -> "Done"
+            else -> entry.actionSummary
+        }
+        val safeEntry = entry.copy(
+            actionSummary = action?.let(::scrubSecretsAndMedia),
+            detail = detail?.let(::scrubSecretsAndMedia),
+        )
+        val line = json.encodeToString(TraceEntry.serializer(), safeEntry)
+        try {
+            FileWriter(file, true).use { writer ->
+                writer.append(line).append('\n')
+            }
+            eventsWritten += 1
+        } catch (_: IOException) {
+            // Diagnostics are optional. A full volume must not interrupt the agent or its stop action.
+            currentFile = null
+        }
         return eventsWritten
     }
 
@@ -140,18 +159,9 @@ class TraceLogger(
             "data:image/[^\\s\"']+;base64,[A-Za-z0-9+/=]+",
             RegexOption.IGNORE_CASE,
         )
-        private val BEARER_TOKEN_REGEX = Regex(
-            "Bearer\\s+\\S+",
-            RegexOption.IGNORE_CASE,
-        )
-        private val API_KEY_TOKEN_REGEX = Regex(
-            "\\b(sk-[A-Za-z0-9_\\-]+|AIza[A-Za-z0-9_\\-]+|gsk_[A-Za-z0-9_\\-]+)\\b",
-        )
-
         fun scrubSecretsAndMedia(input: String): String {
-            var scrubbed = DATA_URL_REGEX.replace(input) { "[REDACTED_IMAGE_DATA]" }
-            scrubbed = BEARER_TOKEN_REGEX.replace(scrubbed) { "Bearer [REDACTED_SECRET]" }
-            scrubbed = API_KEY_TOKEN_REGEX.replace(scrubbed) { "[REDACTED_SECRET]" }
+            val text = DATA_URL_REGEX.replace(input) { "[REDACTED_IMAGE_DATA]" }
+            val scrubbed = CredentialRedactor.redact(text)
             return if (scrubbed.length > 320) scrubbed.take(319) + "…" else scrubbed
         }
     }

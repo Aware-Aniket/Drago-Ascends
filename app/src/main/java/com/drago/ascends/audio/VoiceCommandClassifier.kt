@@ -25,6 +25,7 @@ object VoiceCommandClassifier {
         "stop that",
         "stop everything",
         "stop agent",
+        "stop drago",
         "stop drago ascends",
         "stop talking",
         "stop speaking",

@@ -4,7 +4,7 @@
 - Language: 100% Kotlin, Jetpack Compose (Material 3), Kotlin Coroutines + StateFlow.
 - Min SDK: 31 (Android 12) | Target SDK: 36 (Android 16) | Compile SDK: 36.
 - Test Hardware: POCO F6 — Qualcomm Snapdragon 8s Gen 3 (SM8635), Adreno 735 GPU, 8 GB RAM (running in Second Space sandbox).
-- Primary AI Architecture: **Laptop-as-Server Thin Client** (`AgentBrain` -> local `Ollama` / OpenAI-compatible server on `http://127.0.0.1:11434/v1` via `adb reverse tcp:11434 tcp:11434` or LAN IP, running `qwen3.5:4b` / `qwen3-vl:4b`), with optional on-device `LiteRT-LM` and cloud `Gemini Live` backends behind the same `AgentBrain` interface.
+- Primary AI architecture uses `AgentBrain` with either local Ollama over USB or an OpenAI-compatible cloud endpoint. Cleartext HTTP is limited to loopback. All remote servers require HTTPS.
 - Safe Peak Process RSS Ceiling: 3.00 GB. Never retain uncompressed Bitmap histories in memory; always close `ImageReader` frames immediately.
 
 ## Non-Negotiable Android 14-17 API Rules
@@ -25,8 +25,8 @@
   3. Transient `1×1 FLAG_WATCH_OUTSIDE_TOUCH` watcher (`FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCHABLE`): attached ONLY while an orchestrator task is actively running and no confirmation modal is open, for TalkBack-independent user touch override.
 
 ### 3. Laptop-Server & Optional On-Device/Cloud Brain Rules
-- **Laptop Local Server (`LocalServerBrain` - Default, Zero API Key):**
-  - OpenAI-compatible `/v1/chat/completions` client over OkHttp targeting configurable base URL (default `http://127.0.0.1:11434/v1` via `adb reverse tcp:11434 tcp:11434`) and configurable model ID (default `qwen3.5:4b`, switchable to `qwen3-vl:4b` or `gemma4:e2b`).
+- **Local Ollama (`LaptopOllamaBrain`, default, no API key)**
+  - Use Ollama's native streaming `/api/chat` endpoint over OkHttp. The default URL is `http://127.0.0.1:11434` via `adb reverse tcp:11434 tcp:11434`. The default model is `qwen3.5:4b`.
   - Disable extended thinking / set `think: false` where supported for fast UI steps; constrain image payloads to 540 px short-edge JPEG.
   - Every proposed tool call MUST pass synchronously through `SafetyGateEngine` before reaching `GestureExecutor` (zero auto-execution).
   - Support optional on-device Android `SpeechRecognizer` / `TextToSpeech` (or laptop-hosted STT/TTS) so voice works offline with zero cloud API keys.

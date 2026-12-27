@@ -1,18 +1,15 @@
 package com.drago.ascends.service
 
-import android.Manifest
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import android.util.Log
-import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import com.drago.ascends.MainActivity
 import com.drago.ascends.R
@@ -52,33 +49,9 @@ class QuickSettingsVoiceService : Service() {
     private fun startListening(startId: Int) {
         if (isRunning) return
         isStopping = false
-        val hasAudioPermission = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasAudioPermission) {
-            Log.w(TAG, "Refusing microphone foreground service without RECORD_AUDIO permission")
-            stopSelf(startId)
-            requestTileRefresh()
-            return
-        }
-        if (!MobileUseAccessibilityService.isConnected.value || MobileUseAccessibilityService.instance == null) {
-            Log.w(TAG, "Refusing Quick Settings voice session while Accessibility Service is unbound")
-            stopSelf(startId)
-            requestTileRefresh()
-            return
-        }
-
+        // Promote before doing any work, including checking a potentially stale service binding.
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    buildNotification(),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, buildNotification())
-            }
+            startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: Exception) {
             Log.e(TAG, "Unable to enter microphone foreground state", e)
             stopSelf(startId)
@@ -86,6 +59,10 @@ class QuickSettingsVoiceService : Service() {
             return
         }
 
+        if (!MobileUseAccessibilityService.isConnected.value || MobileUseAccessibilityService.instance == null) {
+            stopListening(startId, "Accessibility disconnected before voice startup", stopAgentTask = false)
+            return
+        }
         try {
             val runtime = AgentRuntimeHolder.getInstance(this)
             runtime.setContinuousVoiceMode(true)
@@ -186,7 +163,6 @@ class QuickSettingsVoiceService : Service() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService<NotificationManager>() ?: return
         manager.createNotificationChannel(
             NotificationChannel(
@@ -216,6 +192,12 @@ class QuickSettingsVoiceService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        // Both entry points are visible activities. A regular start avoids a pending FGS
+        // deadline if Android revokes microphone access before promotion is possible.
+        fun startFromVisibleActivity(activity: Activity) {
+            activity.startService(Intent(activity, QuickSettingsVoiceService::class.java).setAction(ACTION_START))
+        }
+
         const val ACTION_START = "com.drago.ascends.action.START_QS_VOICE"
         const val ACTION_STOP = "com.drago.ascends.action.STOP_QS_VOICE"
 
@@ -238,9 +220,13 @@ class QuickSettingsVoiceService : Service() {
 
 private object TileServiceRefresh {
     fun request(context: android.content.Context) {
-        android.service.quicksettings.TileService.requestListeningState(
-            context,
-            android.content.ComponentName(context, QuickSettingsTileService::class.java),
-        )
+        try {
+            android.service.quicksettings.TileService.requestListeningState(
+                context,
+                android.content.ComponentName(context, QuickSettingsTileService::class.java),
+            )
+        } catch (e: RuntimeException) {
+            Log.w("QuickSettingsVoice", "Could not refresh tile", e)
+        }
     }
 }

@@ -3,6 +3,7 @@ package com.drago.ascends.service
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -14,6 +15,7 @@ import com.drago.ascends.accessibility.DisplayBounds
 import com.drago.ascends.accessibility.GestureExecutor
 import com.drago.ascends.accessibility.PrunedTreeResult
 import com.drago.ascends.accessibility.UiTreePruner
+import com.drago.ascends.capture.CaptureWindow
 import com.drago.ascends.overlay.OverlayController
 import com.drago.ascends.perception.MlKitSomDetector
 import com.drago.ascends.runtime.AgentRuntimeHolder
@@ -42,6 +44,9 @@ class MobileUseAccessibilityService : AccessibilityService() {
     private val pruner = UiTreePruner()
     private val killSwitchDetector = HardwareKillSwitchDetector()
     val touchOverrideDetector = TouchOverrideDetector()
+    @Volatile
+    var foregroundWindow: CaptureWindow? = null
+        private set
 
     @Volatile
     private var latestNodeTargets: Map<Int, CapturedNodeTarget> = emptyMap()
@@ -82,6 +87,11 @@ class MobileUseAccessibilityService : AccessibilityService() {
             confirmationPrompter = { decision -> overlayController.requestConfirmation(decision) },
             appPackageResolver = { appName -> AppLaunchResolver.findLaunchablePackage(this, appName) },
             appLauncher = { pkg -> AppLaunchResolver.launchPackage(this, pkg) },
+            currentObservation = {
+                if (instance !== this) null else capturePrunedTree(logOutput = false)?.observation?.copy(
+                    isContentSecureOrHidden = ScreenCaptureService.state.value.isContentSecureOrHidden,
+                )
+            },
         )
     }
 
@@ -132,6 +142,16 @@ class MobileUseAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val eventType = event.eventType
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()
+            val name = event.className?.toString()
+            if (pkg == null || name == null) {
+                foregroundWindow = null
+            } else if (!name.startsWith("android.widget.") && !name.startsWith("android.view.")) {
+                foregroundWindow = CaptureWindow(pkg, name, SystemClock.elapsedRealtime())
+            }
+            return
+        }
         val label = when (eventType) {
             AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> "TYPE_TOUCH_INTERACTION_START"
             AccessibilityEvent.TYPE_VIEW_CLICKED -> "TYPE_VIEW_CLICKED"
@@ -181,16 +201,15 @@ class MobileUseAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         Log.d(TAG, "MobileUseAccessibilityService unbound")
-        overlayController.hideOverlays()
         clearActiveState()
+        overlayController.hideOverlays()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        AgentRuntimeHolder.peek()?.onAccessibilityServiceDestroyed(this)
-        MlKitSomDetector.close()
-        overlayController.destroy()
         clearActiveState()
+        if (instance == null) MlKitSomDetector.close()
+        overlayController.destroy()
         super.onDestroy()
     }
 
@@ -208,7 +227,7 @@ class MobileUseAccessibilityService : AccessibilityService() {
         )
     }
 
-    fun capturePrunedTree(logOutput: Boolean = true): PrunedTreeResult? {
+    fun capturePrunedTree(logOutput: Boolean = false): PrunedTreeResult? {
         val root = try {
             rootInActiveWindow
         } catch (e: Exception) {
@@ -226,6 +245,7 @@ class MobileUseAccessibilityService : AccessibilityService() {
 
         val result = pruner.prune(
             root = rawTree,
+            activityName = foregroundWindow?.takeIf { it.packageName == rawTree?.packageName }?.activityName,
             screenWidthPx = display.widthPx,
             screenHeightPx = display.heightPx,
             densityDpi = display.densityDpi,
@@ -234,36 +254,18 @@ class MobileUseAccessibilityService : AccessibilityService() {
         latestNodeTargets = result.targets
 
         if (logOutput) {
-            logChunked(
-                "PrunedTree (visited=${result.visitedCount}, candidates=${result.candidateCount}, truncated=${result.truncated}):\n" +
-                    UiTreePruner.formatObservationForLog(result.observation),
-            )
+            Log.d(TAG, "Pruned tree: visited=${result.visitedCount}, candidates=${result.candidateCount}")
         }
         return result
     }
 
     private fun clearActiveState() {
         latestNodeTargets = emptyMap()
-        if (instance === this) {
-            instance = null
-        }
+        foregroundWindow = null
+        if (instance !== this) return
+        instance = null
         _isConnected.value = false
-    }
-
-    private fun logChunked(message: String) {
-        val chunkSize = 3500
-        if (message.length <= chunkSize) {
-            Log.d(TAG, message)
-            return
-        }
-        var offset = 0
-        var part = 1
-        while (offset < message.length) {
-            val end = (offset + chunkSize).coerceAtMost(message.length)
-            Log.d(TAG, "[part $part] ${message.substring(offset, end)}")
-            offset = end
-            part += 1
-        }
+        AgentRuntimeHolder.peek()?.onAccessibilityServiceDestroyed(this)
     }
 
     companion object {

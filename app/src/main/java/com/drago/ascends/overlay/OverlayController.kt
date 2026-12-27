@@ -372,7 +372,6 @@ class OverlayController(
     fun launchMainForVoiceCommand() {
         val intent = Intent(service, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra(EXTRA_START_VOICE_COMMAND, true)
         }
         try {
             service.startActivity(intent)
@@ -953,7 +952,6 @@ class OverlayController(
         private const val OUTSIDE_TOUCH_DEBOUNCE_MS = 35L
         private const val SWIPE_THRESHOLD_DP = 28
         const val EXTRA_OPEN_TEXT_COMMAND_SHEET = "com.drago.ascends.EXTRA_OPEN_TEXT_COMMAND_SHEET"
-        const val EXTRA_START_VOICE_COMMAND = "com.drago.ascends.EXTRA_START_VOICE_COMMAND"
 
         private val _exclusionRects = MutableStateFlow<List<NormalizedRect>>(emptyList())
         val exclusionRects: StateFlow<List<NormalizedRect>> = _exclusionRects.asStateFlow()

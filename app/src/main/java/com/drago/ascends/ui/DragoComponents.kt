@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -27,16 +26,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,28 +54,28 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drago.ascends.R
-import com.drago.ascends.ui.theme.AmethystThink
 import com.drago.ascends.ui.theme.AstralCyan
 import com.drago.ascends.ui.theme.DragoTextPrimary
 import com.drago.ascends.ui.theme.DragoTextSecondary
-import com.drago.ascends.ui.theme.EmeraldAct
 import com.drago.ascends.ui.theme.GlassSurface
 import com.drago.ascends.ui.theme.HairlineRim
 import com.drago.ascends.ui.theme.MoltenAmber
-import com.drago.ascends.ui.theme.ObsidianVoid
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -93,8 +95,8 @@ fun DragoStatusPill(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = accentColor.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+        color = accentColor.copy(alpha = 0.09f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.26f)),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
@@ -148,7 +150,7 @@ fun DragoHeaderBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -158,62 +160,16 @@ fun DragoHeaderBar(
                 fontWeight = FontWeight.Bold,
             ),
             color = DragoTextPrimary,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).semantics { heading() },
         )
-        DragoStatusPill(label = statusLabel, accentColor = statusColor)
-        Spacer(modifier = Modifier.width(10.dp))
-        Surface(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onSettingsClick),
-            shape = CircleShape,
-            color = GlassSurface,
-            border = BorderStroke(1.dp, HairlineRim),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_drago_gear),
-                    contentDescription = "Open Settings",
-                    tint = DragoTextSecondary,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun DragoPrivacyPill(
-    text: String,
-    accentColor: Color = EmeraldAct,
-    borderColor: Color = HairlineRim,
-    containerColor: Color = GlassSurface,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
+        DragoStatusPill(label = statusLabel, accentColor = statusColor, modifier = Modifier.widthIn(max = 124.dp))
+        Spacer(modifier = Modifier.width(4.dp))
+        IconButton(onClick = onSettingsClick) {
             Icon(
-                painter = painterResource(R.drawable.ic_drago_shield),
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(15.dp),
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (borderColor == HairlineRim) DragoTextSecondary else accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                painterResource(R.drawable.ic_drago_gear),
+                contentDescription = "Settings",
+                tint = DragoTextSecondary,
+                modifier = Modifier.size(23.dp),
             )
         }
     }
@@ -236,7 +192,9 @@ fun <T> DragoSegmentedToggle(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .selectableGroup()
                 .padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             options.forEach { (value, label) ->
@@ -259,11 +217,12 @@ fun <T> DragoSegmentedToggle(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(bg)
                         .border(1.2.dp, border, RoundedCornerShape(9.dp))
-                        .clickable { onSelect(value) },
+                        .selectable(selected = isSelected, role = Role.RadioButton) { onSelect(value) }
+                        .padding(horizontal = 3.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -271,8 +230,7 @@ fun <T> DragoSegmentedToggle(
                         style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
                         color = textColor,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -280,66 +238,9 @@ fun <T> DragoSegmentedToggle(
     }
 }
 
-@Composable
-fun DragoSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    accentColor: Color = AstralCyan,
-    modifier: Modifier = Modifier,
-) {
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) accentColor.copy(alpha = 0.25f) else Color(0xFF141824),
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "swTrack",
-    )
-    val rimColor by animateColorAsState(
-        targetValue = if (checked) accentColor else Color(0xFF333C52),
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "swRim",
-    )
-    val thumbColor by animateColorAsState(
-        targetValue = if (checked) accentColor else Color(0xFF475569),
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "swThumb",
-    )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 3.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
-        label = "swThumbOff",
-    )
-
-    Box(
-        modifier = modifier
-            .width(48.dp)
-            .height(28.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(trackColor)
-            .border(1.2.dp, rimColor, RoundedCornerShape(999.dp))
-            .clickable { onCheckedChange(!checked) },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(x = thumbOffset)
-                .size(21.dp)
-                .clip(CircleShape)
-                .background(thumbColor.copy(alpha = 0.25f))
-                .border(1.5.dp, thumbColor, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(11.dp)
-                    .clip(CircleShape)
-                    .background(if (checked) thumbColor else Color(0xFF334155)),
-            )
-        }
-    }
-}
-
 /**
  * Applies a soft radial alpha fade mask so dark obsidian artwork melts seamlessly
- * into `#080A0F` with zero visible rectangular image border.
+ * into `#0A0B0F` with zero visible rectangular image border.
  */
 fun Modifier.radialFeatherMask(
     innerStop: Float = 0.62f,
@@ -362,21 +263,15 @@ fun Modifier.radialFeatherMask(
         )
     }
 
-/**
- * Studio-grade 60 fps Drago hero stage supporting all 3 Home states:
- *  - IDLE: floating/breathing dragon, rotating 28 s golden rune ring, pulsing amber aura,
- *    4 shimmering diagonal steel chains, spring press feedback (0.96x).
- *  - AWAKENING (~850 ms): dragon overshoot pop, chains physically snapping & flying apart,
- *    32 ember/cyan sparks, expanding shockwave ring, cyan->amber breath arc right toward pill.
- *  - ACTIVE: hovering spread-wing dragon, 3 staggered expanding cyan sonar rings,
- *    4 glowing ember-tipped broken corner chain stubs.
- */
+/** Keep sprite geometry relative to the stage so the animation also fits compact screens. */
 @Composable
 fun DragoRuneHero(
     mode: DragoHeroMode,
     accentColor: Color,
     awakeningProgress: Float,
     onTap: () -> Unit,
+    actionLabel: String,
+    stageSize: Dp,
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -387,7 +282,7 @@ fun DragoRuneHero(
         label = "heroPress",
     )
 
-    val infinite = rememberInfiniteTransition(label = "dragoHero60")
+    val infinite = rememberInfiniteTransition(label = "dragoHero")
     val runeRotate by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
@@ -453,7 +348,7 @@ fun DragoRuneHero(
         }
     }
 
-    val stageSize = 332.dp
+    val scale = stageSize / 332.dp
     Box(
         modifier = modifier
             .size(stageSize)
@@ -465,6 +360,7 @@ fun DragoRuneHero(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                role = Role.Button,
                 onClick = onTap,
             ),
         contentAlignment = Alignment.Center,
@@ -570,31 +466,25 @@ fun DragoRuneHero(
             }
         }
 
-        // Layer 2: Dragon artwork blended seamlessly onto #080A0F via radial edge mask.
+        // Layer 2: Dragon artwork blended seamlessly onto #0A0B0F via radial edge mask.
         val dragonRes = when (mode) {
             DragoHeroMode.IDLE -> R.drawable.drago_hero_idle
             DragoHeroMode.AWAKENING, DragoHeroMode.ACTIVE -> R.drawable.drago_hero_active
         }
-        val overshootScale = if (mode == DragoHeroMode.AWAKENING) {
-            val p = awakeningProgress.coerceIn(0f, 1f)
-            when {
-                p < 0.45f -> 0.94f + (p / 0.45f) * 0.12f // 0.94 -> 1.06 overshoot
-                else -> 1.06f - ((p - 0.45f) / 0.55f) * 0.06f // 1.06 -> 1.00 settle
-            }
-        } else {
-            breatheScale
-        }
+
         Image(
             painter = painterResource(dragonRes),
-            contentDescription = when (mode) {
-                DragoHeroMode.IDLE -> "Tap Drago to start hands-free voice listening"
-                DragoHeroMode.AWAKENING -> "Drago awakening"
-                DragoHeroMode.ACTIVE -> "Drago active — tap to pause or stop listening"
-            },
+            contentDescription = actionLabel,
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .size(if (mode == DragoHeroMode.IDLE) 216.dp else 238.dp)
+                .size(stageSize * if (mode == DragoHeroMode.IDLE) 0.69f else 0.78f)
                 .graphicsLayer {
+                    val overshootScale = if (mode == DragoHeroMode.AWAKENING) {
+                        val p = awakeningProgress.coerceIn(0f, 1f)
+                        if (p < 0.45f) 0.94f + (p / 0.45f) * 0.12f else 1.06f - ((p - 0.45f) / 0.55f) * 0.06f
+                    } else {
+                        breatheScale
+                    }
                     scaleX = overshootScale
                     scaleY = overshootScale
                     translationY = if (mode == DragoHeroMode.AWAKENING) {
@@ -619,22 +509,21 @@ fun DragoRuneHero(
         when (mode) {
             DragoHeroMode.IDLE -> {
                 val tensionPull = if (isPressed) 5f else 0f
-                val pulseAlpha = 0.88f + 0.12f * sin(shimmerPhase * 2f * PI).toFloat()
                 cornerSpecs.forEach { (sx, sy, rot) ->
                     Image(
                         painter = painterResource(R.drawable.drago_chain_segment),
                         contentDescription = null,
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier
-                            .width(118.dp)
+                            .width(118.dp * scale)
                             .graphicsLayer {
-                                val distPx = 152.dp.toPx() - tensionPull.dp.toPx()
+                                val distPx = (152.dp * scale).toPx() - tensionPull.dp.toPx()
                                 translationX = sx * distPx * 0.78f
                                 translationY = sy * distPx * 0.78f
                                 rotationZ = rot
                                 scaleX = if (isPressed) 1.03f else 1f
                                 scaleY = if (isPressed) 1.03f else 1f
-                                alpha = pulseAlpha
+                                alpha = 0.68f + 0.12f * sin(shimmerPhase * 2f * PI).toFloat()
                             },
                     )
                 }
@@ -651,11 +540,11 @@ fun DragoRuneHero(
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .width(102.dp)
+                            .width(102.dp * scale)
                             .graphicsLayer {
-                                val baseDist = 104.dp.toPx()
-                                val flyOut = 48.dp.toPx() * easeOut
-                                val gravity = 22.dp.toPx() * p * p
+                                val baseDist = (104.dp * scale).toPx()
+                                val flyOut = (48.dp * scale).toPx() * easeOut
+                                val gravity = (22.dp * scale).toPx() * p * p
                                 translationX = sx * (baseDist + flyOut) * 0.82f
                                 translationY = sy * (baseDist + flyOut) * 0.82f + gravity
                                 rotationZ = rot + spinSign * p * 18f
@@ -668,10 +557,10 @@ fun DragoRuneHero(
                         contentDescription = null,
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier
-                            .width(56.dp)
+                            .width(56.dp * scale)
                             .graphicsLayer {
-                                val shardDist = (72.dp + 76.dp * easeOut).toPx()
-                                val gravity = 38.dp.toPx() * p * p
+                                val shardDist = ((72.dp + 76.dp * easeOut) * scale).toPx()
+                                val gravity = (38.dp * scale).toPx() * p * p
                                 translationX = sx * shardDist * 0.70f
                                 translationY = sy * shardDist * 0.65f + gravity
                                 rotationZ = rot + spinSign * p * 260f
@@ -684,34 +573,33 @@ fun DragoRuneHero(
             }
 
             DragoHeroMode.ACTIVE -> {
-                val emberPulse = 0.82f + 0.18f * sin(shimmerPhase * 2f * PI).toFloat()
                 cornerSpecs.forEach { (sx, sy, rot) ->
                     Image(
                         painter = painterResource(R.drawable.drago_chain_broken_ember),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .width(82.dp)
+                            .width(82.dp * scale)
                             .graphicsLayer {
-                                val distPx = 148.dp.toPx()
+                                val distPx = (148.dp * scale).toPx()
                                 translationX = sx * distPx * 0.84f
                                 translationY = sy * distPx * 0.84f
                                 rotationZ = rot
-                                alpha = emberPulse
+                                alpha = 0.82f + 0.18f * sin(shimmerPhase * 2f * PI).toFloat()
                             },
                     )
                 }
             }
         }
 
-        // Layer 4: Spark burst & cyan->amber energy breath arc during Awakening (no hand-drawn chains!).
+        // Layer 4: Spark burst & cyan->amber energy breath arc during Awakening (awakening only).
         if (mode == DragoHeroMode.AWAKENING) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val c = Offset(size.width / 2f, size.height / 2f)
                 val baseR = size.minDimension * 0.34f
                 val p = awakeningProgress.coerceIn(0f, 1f)
                 val easeOut = 1f - (1f - p) * (1f - p)
-                val gravity = 28.dp.toPx() * p * p
+                val gravity = (28.dp * scale).toPx() * p * p
 
                 // 32 ember & cyan spark particles bursting outward from the break points.
                 sparks.forEachIndexed { idx, (rad, speed, sizeDp) ->
@@ -765,25 +653,8 @@ fun DragoRuneHero(
     }
 }
 
-@Composable
-fun DragoDashedCircle(
-    color: Color,
-    size: Dp = 14.dp,
-) {
-    Canvas(modifier = Modifier.size(size)) {
-        drawCircle(
-            color = color,
-            radius = this.size.minDimension / 2f - 1.dp.toPx(),
-            style = Stroke(
-                width = 1.4.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
-            ),
-        )
-    }
-}
-
 /**
- * Animated sweeping ring indicator used on the active Step Timeline row.
+ * Animated sweeping ring indicator used while a task is running.
  */
 @Composable
 fun DragoActiveStepRing(
@@ -816,13 +687,4 @@ fun DragoActiveStepRing(
             )
         }
     }
-}
-
-fun dragoStatusColorFor(label: String): Color = when {
-    label.equals("Listening", true) || label.equals("Awakening", true) -> AstralCyan
-    label.equals("Thinking", true) -> AmethystThink
-    label.equals("Acting", true) || label.equals("Ready", true) -> EmeraldAct
-    label.equals("Paused", true) || label.equals("Confirm", true) -> MoltenAmber
-    label.equals("Stopped", true) || label.equals("Error", true) -> Color(0xFFEF4444)
-    else -> ObsidianVoid
 }

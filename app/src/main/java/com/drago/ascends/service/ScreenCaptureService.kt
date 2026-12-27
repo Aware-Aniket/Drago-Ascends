@@ -101,7 +101,12 @@ class ScreenCaptureService : Service() {
             }
             ACTION_START -> {
                 // Must enter foreground with mediaProjection type BEFORE getMediaProjection().
-                startForegroundCompat(buildNotification("Starting event-driven screen capture…"))
+                try {
+                    startForegroundCompat(buildNotification("Starting screen sharing…"))
+                } catch (e: RuntimeException) {
+                    failAndStop("Android did not allow screen sharing. Request access again.")
+                    return START_NOT_STICKY
+                }
 
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val consentData = extractConsentIntent(intent)
@@ -114,7 +119,11 @@ class ScreenCaptureService : Service() {
 
                 // Clear the extra immediately so the token is never retained on the service Intent.
                 intent.removeExtra(EXTRA_RESULT_DATA)
-                startCaptureSession(resultCode, consentData)
+                try {
+                    startCaptureSession(resultCode, consentData)
+                } catch (e: RuntimeException) {
+                    failAndStop("Unable to set up screen sharing. Request access again.")
+                }
                 return START_NOT_STICKY
             }
             else -> {
@@ -126,7 +135,12 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        isStopping = true
         teardownResources()
+        _state.update {
+            if (it.serviceState == CaptureServiceState.ERROR) it
+            else it.copy(serviceState = CaptureServiceState.STOPPED, lastFrame = null, isContentSecureOrHidden = false)
+        }
         super.onDestroy()
     }
 
@@ -254,6 +268,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun handleVisibilityChanged(isVisible: Boolean) {
+        if (isStopping) return
         if (!isVisible) {
             pausedBySystemVisibility = true
             isContentSecureOrHidden = true
@@ -262,6 +277,7 @@ class ScreenCaptureService : Service() {
             _state.update {
                 it.copy(
                     serviceState = CaptureServiceState.PAUSED_SECURE,
+                    lastFrame = null,
                     isContentSecureOrHidden = true,
                     statusMessage = "Paused — FLAG_SECURE / hidden content",
                 )
@@ -307,6 +323,9 @@ class ScreenCaptureService : Service() {
 
     private fun processAcquiredImage(image: Image) {
         val nowMs = SystemClock.elapsedRealtime()
+        // Ignore transition frames which can still contain the previous activity.
+        val window = MobileUseAccessibilityService.instance?.foregroundWindow
+            ?.takeIf { nowMs - it.openedAtMs >= 350L }
         if (pausedBySystemVisibility) {
             _state.update {
                 it.copy(
@@ -340,7 +359,7 @@ class ScreenCaptureService : Service() {
             currentLuma = lumaGrid,
             timestampMs = nowMs,
             isSecureOrHidden = false,
-            forceEmit = forceEmitOnResume,
+            forceEmit = forceEmitOnResume || (window != null && _state.value.lastFrame?.window !== window),
             excludedMask = excludedMask,
         )
 
@@ -362,6 +381,7 @@ class ScreenCaptureService : Service() {
                     serviceState = CaptureServiceState.PAUSED_SECURE,
                     isContentSecureOrHidden = true,
                     pausedByBlackFrame = true,
+                    lastFrame = null,
                     totalFramesAcquired = current.totalFramesAcquired + 1L,
                     framesSkippedSecure = current.framesSkippedSecure + 1L,
                     framesSkippedBlack = current.framesSkippedBlack + 1L,
@@ -439,9 +459,11 @@ class ScreenCaptureService : Service() {
             jpegBytes = jpegBytes,
             diffScore = decision.diffScore,
             reason = decision.reason,
+            window = window,
         )
 
         _state.update { current ->
+            if (isStopping || current.serviceState != CaptureServiceState.ACTIVE) return@update current
             current.copy(
                 totalFramesAcquired = current.totalFramesAcquired + 1L,
                 framesEmitted = current.framesEmitted + 1L,
@@ -612,6 +634,7 @@ class ScreenCaptureService : Service() {
         _state.update { current ->
             current.copy(
                 serviceState = CaptureServiceState.STOPPED,
+                lastFrame = null,
                 isContentSecureOrHidden = false,
                 statusMessage = reason,
                 errorMessage = null,

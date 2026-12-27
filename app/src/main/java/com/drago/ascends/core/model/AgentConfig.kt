@@ -34,12 +34,13 @@ data class CloudApiPreset(
     val defaultModel: String,
 ) {
     companion object {
+        val GEMINI = CloudApiPreset(
+            label = "Gemini",
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+            defaultModel = "gemini-3.5-flash-lite",
+        )
         val PRESETS = listOf(
-            CloudApiPreset(
-                label = "Gemini",
-                baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
-                defaultModel = "gemini-3.5-flash-lite",
-            ),
+            GEMINI,
             CloudApiPreset(
                 label = "Adaption",
                 baseUrl = "https://api.prod.adaptionlabs.ai/api/v1",
